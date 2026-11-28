@@ -16,10 +16,14 @@ Status maps like this:
 ``date`` and ``time`` are not copied. ``since`` is the row's ``changed``
 time: when that status was last written, not when the event happened or
 comes due. The row is linked as ``{"source": "key-events", "ref": "<id>"}``
-so a display can read the date back from the source. A row with two owners
+so a display can read the date back from the source. Text longer than a record field (a long ``update`` or ``event``) is clipped
+with an ellipsis; the source row keeps the full text. A row with two owners
 (``Ada / Quinn``) keeps the first as ``owner`` and the rest in ``note``.
-``owner_type`` is ``user`` until a person says otherwise. The source file is
-never rewritten.
+``owner_type`` is ``user`` until a person says otherwise. A row that is not
+done but still has ``resolved`` text (a reopened row) keeps those words as a
+note, ``earlier resolved: Nov 27``. A ``changed`` time with no zone, such as
+``2026-11-26 02:08 PM``, is read in the host's local zone (or the ``zone``
+argument). The source file is never rewritten.
 """
 
 from __future__ import annotations
@@ -27,12 +31,12 @@ from __future__ import annotations
 import json
 import os
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone, tzinfo
 from pathlib import Path
 
 from initiatives.errors import AdapterError, ValidationError
 from initiatives.model import Item, Link
-from initiatives.timeutil import normalize, parse
+from initiatives.timeutil import localize, parse
 
 _KEYS = ("id", "date", "time", "event", "status", "owner", "update", "resolved", "by", "changed")
 _FIXED = {
@@ -60,8 +64,12 @@ _MONTHS = {
 }
 
 
-def load_eventlog(path: str | Path) -> list[Item]:
-    """Map every row. The source file is not opened for writing."""
+def load_eventlog(path: str | Path, zone: tzinfo | None = None) -> list[Item]:
+    """Map every row. The source file is not opened for writing.
+
+    A ``changed`` time with no zone, such as ``2026-11-26 02:08 PM``, is read
+    in ``zone`` when given, otherwise in the host's local zone.
+    """
 
     source = Path(path)
     text = _read_only(source)
@@ -76,7 +84,7 @@ def load_eventlog(path: str | Path) -> list[Item]:
     seen: set[str] = set()
     for index, row in enumerate(raw, start=1):
         try:
-            item = map_event(row)
+            item = map_event(row, zone)
         except (AdapterError, ValidationError) as exc:
             raise AdapterError(f"{source} row {index}: {exc}") from exc
         if item.id in seen:
@@ -86,7 +94,7 @@ def load_eventlog(path: str | Path) -> list[Item]:
     return items
 
 
-def map_event(row: object) -> Item:
+def map_event(row: object, zone: tzinfo | None = None) -> Item:
     """Map one event object to a free-range record."""
 
     if not isinstance(row, dict):
@@ -96,15 +104,19 @@ def map_event(row: object) -> Item:
         raise AdapterError("missing " + ", ".join(missing))
 
     status, person, unverified = _status(row["status"])
-    changed = _changed(row["changed"])
+    changed = _changed(row["changed"], zone)
     offset = parse(changed).utcoffset()
     if offset is None:
         raise AdapterError("changed needs a timezone")
     since = changed
     update = _blank(row["update"])
     resolved = _blank(row["resolved"])
+    reopened = ""
     if status != "done" and resolved:
-        raise AdapterError("resolved is set only on a resolved, handled, or closed row")
+        # A reopened row keeps its old resolved text. It is not done now, so
+        # keep the words as a note instead of refusing the whole file.
+        reopened = f"earlier resolved: {resolved}"
+        resolved = ""
 
     done_on, extra = _resolved(resolved, changed, offset) if status == "done" else (None, None)
     if status == "done" and done_on is None:
@@ -115,14 +127,15 @@ def map_event(row: object) -> Item:
     mentioned = list(extras)
     if person and extras and primary != person:
         mentioned.insert(0, primary)
-    parts = [part for part in (update, extra) if part]
+    parts = [part for part in (update, extra, reopened) if part]
     if mentioned:
         parts.append("also " + ", ".join(mentioned))
-    note = "; ".join(parts)
+    note = _clip("; ".join(parts), 500)
+    parts = [_clip(part, 500) for part in parts]
     return Item(
         id=_text(row["id"], "id"),
         kind="record",
-        name=_text(row["event"], "event"),
+        name=_clip(_text(row["event"], "event"), 160),
         owner=owner,
         owner_type="user",
         status=status,
@@ -182,11 +195,11 @@ def _split_owner(value: object) -> tuple[str, list[str]]:
     return text, []
 
 
-def _changed(value: object) -> str:
+def _changed(value: object, zone: tzinfo | None) -> str:
     if not isinstance(value, str) or not value.strip():
-        raise AdapterError("changed must be an ISO-8601 timestamp with a timezone")
+        raise AdapterError("changed must be a timestamp")
     try:
-        return normalize(value)
+        return localize(value, zone)
     except ValidationError as exc:
         raise AdapterError(str(exc)) from exc
 
@@ -238,7 +251,16 @@ def _blank(value: object) -> str:
         return ""
     if not isinstance(value, str):
         raise AdapterError("update and resolved must be strings")
-    return value.strip()
+    return " ".join(value.split())
+
+
+def _clip(text: str, limit: int) -> str:
+    """Fit a long source text to a record field. The source row keeps all of it."""
+
+    text = " ".join(text.split())
+    if len(text) <= limit:
+        return text
+    return text[: limit - 1].rstrip() + "…"
 
 
 def _text(value: object, field: str) -> str:
