@@ -22,7 +22,7 @@ except ImportError as exc:  # pragma: no cover - the library targets Linux
     raise ImportError("initiatives file locking needs POSIX fcntl (Linux)") from exc
 
 from initiatives.errors import NotFoundError, StoreError, ValidationError
-from initiatives.model import Item, Move, slugify
+from initiatives.model import FIELD_NAMES, Item, Link, Move, slugify
 from initiatives.query import OwnerHook, whose_moves
 from initiatives.rules import (
     fill_current_since,
@@ -39,7 +39,9 @@ class Store:
     """One initiatives file. Methods return the record they just wrote."""
 
     def __init__(self, path: str | Path) -> None:
-        self.path = Path(path)
+        # Resolve ~ and symlinks once, so every caller locks and replaces the
+        # same real file. Replacing a symlink would split the store in two.
+        self.path = Path(path).expanduser().resolve()
         self.lock_path = Path(str(self.path) + ".lock")
         self._local = threading.local()
 
@@ -234,6 +236,13 @@ class Store:
             record = _must(items, record_id)
             if record.kind != "record":
                 raise ValidationError("an initiative cannot be grouped under another initiative")
+            previous = record.parent
+            if previous and previous != initiative_id and not record.optional:
+                required = [
+                    item for item in items if item.parent == previous and not item.optional
+                ]
+                if len(required) <= 1:
+                    raise ValidationError("an initiative keeps its last required step")
             placed = _place(items, record_id, initiative_id, order, by, now)
             saved = self._commit(placed, now)
             return _must(saved, record_id)
@@ -284,12 +293,14 @@ class Store:
             item = _must(items, item_id)
             if status != "waiting" and waiting_on is not None:
                 raise ValidationError("waiting_on is only set when status is waiting")
+            new_waiting = waiting_on if status == "waiting" else None
+            unchanged = status == item.status and new_waiting == item.waiting_on
             updated = replace(
                 item,
                 status=status,
-                waiting_on=waiting_on if status == "waiting" else None,
-                done_on=now if status == "done" else None,
-                since=now,
+                waiting_on=new_waiting,
+                done_on=(item.done_on or now) if status == "done" else None,
+                since=item.since if unchanged and item.since else now,
                 by=by,
                 changed=now,
                 note=item.note if note is None else note,
@@ -360,6 +371,33 @@ class Store:
             changes["by"] = by
             changes["changed"] = now
             updated = replace(item, **changes)
+            saved = self._commit(_swap(items, updated), now)
+            return _must(saved, item_id)
+
+    def link(
+        self,
+        item_id: str,
+        source: str,
+        ref: str,
+        *,
+        by: str,
+        remove: bool = False,
+        when: datetime | str | None = None,
+    ) -> Item:
+        """Add or remove one ``{source, ref}`` link. No date is stored."""
+
+        now = as_timestamp(when)
+        with self._hold(True):
+            items = self._read()
+            item = _must(items, item_id)
+            target = Link(source=source.strip(), ref=ref.strip())
+            if remove:
+                links = tuple(link for link in item.links if link != target)
+            elif target in item.links:
+                links = item.links
+            else:
+                links = item.links + (target,)
+            updated = replace(item, links=links, by=by, changed=now)
             saved = self._commit(_swap(items, updated), now)
             return _must(saved, item_id)
 
@@ -446,6 +484,7 @@ class Store:
             os.close(fd)
 
     def _read(self) -> list[Item]:
+        self._local.extras = ({}, {})
         if not self.path.exists():
             return []
         if self.path.is_dir():
@@ -459,6 +498,17 @@ class Store:
             raise StoreError(str(exc)) from exc
         if not isinstance(raw, dict) or raw.get("version") != _VERSION or not isinstance(raw.get("items"), list):
             raise StoreError(f"{self.path} is not an initiatives store (version 1)")
+        known = set(FIELD_NAMES)
+        top = {key: value for key, value in raw.items() if key not in ("version", "items")}
+        per_item = {}
+        for row in raw["items"]:
+            if isinstance(row, dict) and isinstance(row.get("id"), str):
+                unknown = {key: value for key, value in row.items() if key not in known}
+                if unknown:
+                    per_item[row["id"]] = unknown
+        # Unknown keys are kept and written back, so an older library never
+        # drops a newer field on rewrite.
+        self._local.extras = (top, per_item)
         try:
             items = [Item.from_dict(row) for row in raw["items"]]
         except (ValidationError, NotFoundError) as exc:
@@ -477,10 +527,30 @@ class Store:
 
     def _write(self, items: list[Item]) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        payload = {"version": _VERSION, "items": [item.to_dict() for item in items]}
-        temporary = self.path.with_name(f".{self.path.name}.{os.getpid()}.tmp")
+        extras = getattr(self._local, "extras", None) or ({}, {})
+        top, per_item = extras
+        rows = []
+        for item in items:
+            body = item.to_dict()
+            for key, value in per_item.get(item.id, {}).items():
+                body.setdefault(key, value)
+            rows.append(body)
+        payload = {**top, "version": _VERSION, "items": rows}
+        # Only the lock holder writes, so any temp file still here is an orphan
+        # from a killed writer.
+        for orphan in self.path.parent.glob(f".{self.path.name}.*.tmp"):
+            try:
+                orphan.unlink()
+            except OSError:
+                pass
+        temporary = self.path.with_name(
+            f".{self.path.name}.{os.getpid()}.{threading.get_ident()}.tmp"
+        )
         try:
+            mode = self.path.stat().st_mode & 0o7777 if self.path.exists() else None
             with temporary.open("w", encoding="utf-8") as handle:
+                if mode is not None:
+                    os.fchmod(handle.fileno(), mode)
                 json.dump(payload, handle, indent=2, ensure_ascii=False)
                 handle.write("\n")
                 handle.flush()

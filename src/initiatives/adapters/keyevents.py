@@ -83,9 +83,19 @@ def _calendar_day(value: str, now: datetime) -> datetime | None:
         year = now.year
         day = int(short.group(2))
     try:
-        return datetime(year, month, day, tzinfo=zoned)
+        when = datetime(year, month, day, tzinfo=zoned)
     except ValueError:
         return None
+    if not match:
+        # "Jan 3" read in late December means next January, not last.
+        for shift in (-1, 1):
+            try:
+                other = when.replace(year=year + shift)
+            except ValueError:
+                continue
+            if abs((other - now).days) < abs((when - now).days):
+                when = other
+    return when
 
 
 def _due_label(when: datetime) -> str:

@@ -201,6 +201,14 @@ def _parser() -> argparse.ArgumentParser:
     remove.add_argument("--by", required=True)
     remove.set_defaults(func=_remove)
 
+    link = commands.add_parser("link", parents=[common], help="link a record to a host record")
+    link.add_argument("id")
+    link.add_argument("--source", required=True)
+    link.add_argument("--ref", required=True)
+    link.add_argument("--by", required=True)
+    link.add_argument("--remove", action="store_true", help="remove this link instead")
+    link.set_defaults(func=_link)
+
     move = commands.add_parser("move", parents=[common], help="whose move it is")
     move.add_argument("--initiative", help="limit the list to one initiative id")
     move.set_defaults(func=_move)
@@ -330,6 +338,11 @@ def _remove(args: argparse.Namespace) -> int:
     return _emit(args, item)
 
 
+def _link(args: argparse.Namespace) -> int:
+    item = _store(args).link(args.id, args.source, args.ref, by=args.by, remove=args.remove)
+    return _emit(args, item)
+
+
 def _move(args: argparse.Namespace) -> int:
     store = _store(args)
     moves = store.whose_move()
@@ -401,7 +414,9 @@ def _list(args: argparse.Namespace) -> int:
 def _show(args: argparse.Namespace) -> int:
     store = _store(args)
     items = store.items()
-    item = store.get(args.id)
+    item = next((row for row in items if row.id == args.id), None)
+    if item is None:
+        item = store.get(args.id)
     notes = _date_notes(args, items)
     body = item.to_dict()
     _attach_display(body, notes.get(item.id))
