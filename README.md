@@ -107,9 +107,20 @@ Pages, decision cards, copyable change lines, and a morning brief are the host's
 
 See [SPEC.md](SPEC.md). On disk the store is one flat list, version 1, so a free-range record can gain a `parent` later without being copied. `order` is its place among siblings and starts at 1. Ids are never renumbered. `show` prints an initiative with its steps nested; that nesting is a view, not the file.
 
-Timestamps are ISO-8601 with a numeric offset. `Z` is stored as `+00:00`. A time with no zone is rejected. "Now" uses the host's local zone, unless the caller passes `zone`.
+Timestamps are ISO-8601 with a numeric offset. `Z` is stored as `+00:00`. A time with no zone is rejected when stored; the event-log importer assigns the host zone first. "Now" uses the host's local zone, unless the caller passes `zone`.
 
-Dates are not stored. `since` is when the status last changed. A link such as `{"source": "key-events", "ref": "evt-outline"}` lets `show`, `list`, and `move` ask `--dates events.json` at render time. The line can say `due Nov 1`. Urgency is red if that day has arrived, yellow for the next 7 days, and a step inherits the soonest date of a later required step. None of that is written back.
+Dates are not stored, and **due dates come only from calendar events and routines**. `since` is when the status last changed. A record may link to a host row with `links`, and a display reads it at render time. Nothing it reads is written back.
+
+- **Calendar or routine link** (`{"source": "calendar", "ref": "sign-docs"}` or `"source": "routine"`): `--dates FILE` reads a calendar export (`.ics`, or a JSON list of `{"id", "title", "due"}`) and prints `due Dec 9`. Urgency is red if that day has arrived, yellow for the next 7 days, and a step inherits the soonest date of a later required step. A recurring ICS item is skipped; export a routine's next run as JSON. The host can also pass its own `DateProvider`.
+- **Key Events link** (`{"source": "key-events", "ref": "ke-0031"}`): `--context events.json` makes `show` print the row's date and title as **context**. It is never a deadline and never turns yellow or red.
+
+```bash
+initiatives link notary --source calendar --ref sign-docs --by Owen
+initiatives link notary --source key-events --ref ke-0031 --by Owen
+initiatives show remedial-legal --dates calendar.ics --context events.json
+```
+
+Set `INITIATIVES_DATES` and `INITIATIVES_CONTEXT` to avoid repeating the flags.
 
 ```bash
 initiatives step add publish-the-field-guide "Collect figures" \
@@ -118,9 +129,11 @@ initiatives step promote sketch-a-cover --by Ada
 initiatives step demote sketch-a-cover --by Ada
 ```
 
-`step add` also takes `--after` or `--at N`. Orders are renumbered. Whose-move follows the new order. An optional step can be promoted. Demoting the only required step is refused.
+`step add` also takes `--after` or `--at N`. Orders are renumbered. Whose-move follows the new order. An optional step can be promoted. Demoting the last open required step is refused; done steps do not count.
 
-`examples/eventlog.json` is a synthetic log. `initiatives import-eventlog` reads it and does not write it back.
+`examples/eventlog.json` is a synthetic log. `initiatives import-eventlog` reads it and does not write it back. A `changed` time with no zone, such as `2026-11-26 02:08 PM` (the Key Events format), is read in this computer's local zone. Pass `--zone America/New_York` (or any IANA name) to override it.
+
+Set `INITIATIVES_STORE` to pick the store file (the library's `Store()` reads it too). The default is `./initiatives.json`, so a command run from another folder would start a new store; the CLI prints `created a new store at <path>` the first time it makes one.
 
 | Source status | Record |
 | --- | --- |

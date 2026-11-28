@@ -3,8 +3,8 @@
 import unittest
 from datetime import datetime, timedelta, timezone
 
-from initiatives.adapters.keyevents import KeyEventsDateProvider
-from initiatives.dates import LinkedDate, annotate
+from initiatives.adapters.keyevents import KeyEventsContext
+from initiatives.dates import LinkedDate, annotate, link_context
 from initiatives.model import Item, Link
 
 ROOT_FIXTURE = __import__("pathlib").Path(__file__).resolve().parents[1] / "examples" / "eventlog.json"
@@ -44,26 +44,27 @@ class Fixed:
 
 
 class DateTests(unittest.TestCase):
-    def test_provider_reads_the_source_date(self):
-        provider = KeyEventsDateProvider(ROOT_FIXTURE)
-        item = Item(
-            id="evt-outline",
-            kind="record",
-            name="Outline the field guide",
-            owner="North",
-            owner_type="user",
-            status="done",
-            note="",
-            by="North",
-            changed="2026-11-02T16:00:00+00:00",
-            done_on="2026-11-02T00:00:00+00:00",
-            since="2026-11-02T16:00:00+00:00",
+    def test_key_events_link_is_context_not_a_due_date(self):
+        provider = KeyEventsContext(ROOT_FIXTURE)
+        item = record(
+            "evt-outline",
+            1,
             links=(Link(source="key-events", ref="evt-outline"),),
         )
-        linked = provider.linked_date(item, NOW)
-        self.assertIsNotNone(linked)
-        self.assertEqual(linked.label, "due Nov 1")
-        self.assertNotIn("2026-11-01", __import__("json").dumps(item.to_dict()))
+        entries = provider.context(item)
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(entries[0].date, "2026-11-01")
+        self.assertEqual(entries[0].title, "Outline the field guide")
+        self.assertFalse(hasattr(provider, "linked_date"))
+        self.assertEqual(link_context([item], provider)["evt-outline"][0].ref, "evt-outline")
+        self.assertNotIn("date", item.to_dict())
+        self.assertNotIn("2026-11-01", __import__("json").dumps(item.to_dict()["links"]))
+
+    def test_a_dangling_context_link_shows_as_missing(self):
+        item = record("x", 1, links=(Link(source="key-events", ref="nope"),))
+        entry = KeyEventsContext(ROOT_FIXTURE).context(item)[0]
+        self.assertIsNone(entry.date)
+        self.assertIsNone(entry.title)
 
     def test_urgency_propagates_backward_and_is_not_stored(self):
         soon = NOW + timedelta(days=3)

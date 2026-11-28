@@ -97,9 +97,8 @@ class AdapterTests(unittest.TestCase):
 
     def test_bad_rows_are_refused(self):
         base = json.loads(FIXTURE.read_text(encoding="utf-8"))[1]
-        naive = dict(base, changed="2026-11-04T08:15:00")
         with self.assertRaises(AdapterError):
-            map_event(naive)
+            map_event(dict(base, changed="last Tuesday"))
         with self.assertRaises(AdapterError):
             map_event(dict(base, status="Dropped"))
         with self.assertRaises(AdapterError):

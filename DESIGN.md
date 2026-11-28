@@ -37,13 +37,15 @@ Dates belong to the host calendar and its routines. The framework links and disp
 - There is no due field.
 - An optional `links` list holds plain refs, `{"source": "key-events", "ref": "evt-outline"}` or `{"source": "calendar", "ref": "sign-docs"}`. A link that carries a date is rejected.
 - `since` is when the status last changed inside the framework. The event-log adapter sets it from the row's `changed` time, not from `date` and `time`.
-- `DateProvider.linked_date` is read-only. `annotate` calls it at render time. `show`, `list`, and `move` print the label (for example `due Nov 1`) and an urgency color. Nothing from that read is written back.
+- **Due dates come only from calendar events and routines.** Links with source `calendar` or `routine` are read by a `DateProvider`. `DateProvider.linked_date` is read-only. `annotate` calls it at render time. `show`, `list`, and `move` print the label (for example `due Dec 9`) and an urgency color. Nothing from that read is written back.
+- **Key Events links are context.** A `ContextProvider` reads the linked row's date and title and `show` prints them. It never supplies a due date or urgency, because a log row's `date` is when something was logged or opened, not a deadline. (Linking one Key Events row as a due date turned a whole plan red in the dry run.)
 - Urgency is red on the due day or after it, and yellow for the next 7 days. A step with no date of its own inherits the soonest date of a later required step that is not done, because that later step is waiting on it. Optional later steps do not pass urgency backward. This is computed when drawing, not stored.
-- `KeyEventsDateProvider` is the example. It opens a key-events JSON file read-only and reads the `date` column. Pass it with `--dates` or `INITIATIVES_DATES`.
+- `CalendarFileProvider` is the simple file-based due-date provider: an `.ics` export or a JSON list of `{"id", "title", "due"}`, passed with `--dates` or `INITIATIVES_DATES`. It skips recurring ICS items, because a series' first `DTSTART` is not its next run; a host that owns routines exports the next run as JSON. A host with a live calendar implements `DateProvider` itself.
+- `KeyEventsContext` is the context provider for a key-events JSON file, passed with `--context` or `INITIATIVES_CONTEXT`. Both readers open files read-only.
 
 ## Time zone
 
-Stored timestamps stay timezone-aware ISO-8601. `now` and the local zone come from the host: `datetime.now().astimezone()`, unless the caller passes `zone`. There is no timezone setting in the store.
+Stored timestamps stay timezone-aware ISO-8601. `now` and the local zone come from the host: `datetime.now().astimezone()`, unless the caller passes `zone`. There is no timezone setting in the store. The event-log importer reads a zone-less `changed` time (the Key Events format is `2026-11-26 02:08 PM`) in that same host zone, or in `--zone`, and stores it with an offset.
 
 ## Left out on purpose
 
@@ -65,4 +67,4 @@ The file lock is POSIX `flock`, held across the read and the write. The replace 
 
 `kind` is `initiative` or `record`. The yellow window for a linked date is 7 days.
 
-"The last required step" means the only required step. An initiative always keeps one. Promote and demote record `by` and `changed`. Whose-move is recomputed from the new order and the required steps.
+Demote and `update --optional` refuse the last **open** required step: done steps do not count, so an initiative cannot become closable while work is open. A done step can be demoted while another required step remains. An initiative always keeps at least one required step. Demoting the current step hands the move to the next owner, and the CLI warns on stderr. `remove` and `group` follow the same open-step rule. Promote and demote record `by` and `changed`. Whose-move is recomputed from the new order and the required steps.

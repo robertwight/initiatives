@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from initiatives import Item, KeyEventsDateProvider, Link, Store, annotate
+from initiatives import Link, Store
 from initiatives.errors import ValidationError
 
 
@@ -92,14 +92,6 @@ class ReviewFixTests(unittest.TestCase):
         self.assertEqual(self.store.get("a").links, (Link("key-events", "ke-1"),))
         self.store.link("a", "key-events", "ke-1", by="s", remove=True)
         self.assertEqual(self.store.get("a").links, ())
-
-    def test_short_date_in_late_december_means_next_year(self):
-        events = Path(self.tmp.name) / "ev.json"
-        events.write_text(json.dumps([{"id": "k", "date": "Jan 3"}]))
-        item = Item(id="r", kind="record", name="R", owner="A", owner_type="user", status="todo",
-                    note="", by="a", changed=T(28, 12), links=(Link("key-events", "k"),))
-        note = annotate([item], KeyEventsDateProvider(events), now=T(28, 12))["r"]
-        self.assertEqual(note.urgency, "yellow")
 
 
 if __name__ == "__main__":

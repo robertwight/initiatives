@@ -22,6 +22,7 @@ ALLOWED = {
     "sys",
     "threading",
     "typing",
+    "zoneinfo",
     "initiatives",
 }
 
