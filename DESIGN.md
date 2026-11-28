@@ -22,37 +22,47 @@ SPEC V1.4 is the model. The V1.4 review settles the library shape where the spec
 ## Settled by the review
 
 - An initiative's status is only `doing`, `paused`, or `done`. `todo`, `waiting`, and `blocked` are rejected on an initiative. Steps still use all six.
-- Timestamps inside the library are ISO-8601 with a numeric offset. The spec's sample `"2026-11-26 14:20"` is not accepted.
+- Timestamps inside the library are ISO-8601 with a numeric offset. The spec samples carry an offset.
 - The event-log phrase `Waiting on <person>` maps to `waiting`, with that person as owner and as `waiting_on`. It does not map to `doing`.
 - `Unverified` in the source is a status. It becomes `todo` with `unverified` true. Other mapped rows are not unverified.
 - Two owners in a source field (`Ada / Quinn`) keep the first. The rest go in the note. The source file is not rewritten.
 - `Open` and `new` map to `todo`. `In progress` maps to `doing`. `Resolved`, `handled`, and `closed` map to `done` with `done_on`.
 - Privacy rules are an `OwnerHook` the host passes in. The core returns every record.
-- Pages, decision cards, copyable change lines, the morning brief, and `pending` / `log` stay out of the core. The spec shows them on the example object. The review keeps them as wrappers.
 - Whose-move and the color are library results. Drawing the bar is not.
+
+## Display, don't store
+
+Dates belong to the host calendar and its routines. The framework links and displays. It does not copy a date onto the record.
+
+- There is no due field.
+- An optional `links` list holds plain refs, `{"source": "key-events", "ref": "evt-outline"}` or `{"source": "calendar", "ref": "sign-docs"}`. A link that carries a date is rejected.
+- `since` is when the status last changed inside the framework. The event-log adapter sets it from the row's `changed` time, not from `date` and `time`.
+- `DateProvider.linked_date` is read-only. `annotate` calls it at render time. `show`, `list`, and `move` print the label (for example `due Nov 1`) and an urgency color. Nothing from that read is written back.
+- Urgency is red on the due day or after it, and yellow for the next 7 days. A step with no date of its own inherits the soonest date of a later required step that is not done, because that later step is waiting on it. Optional later steps do not pass urgency backward. This is computed when drawing, not stored.
+- `KeyEventsDateProvider` is the example. It opens a key-events JSON file read-only and reads the `date` column. Pass it with `--dates` or `INITIATIVES_DATES`.
+
+## Time zone
+
+Stored timestamps stay timezone-aware ISO-8601. `now` and the local zone come from the host: `datetime.now().astimezone()`, unless the caller passes `zone`. There is no timezone setting in the store.
+
+## Left out on purpose
+
+`pending` and `log` stay out of the library. Proposals and the change list are host concerns. Removing a step clears `parent` and leaves the record in the store. There is no dropped status.
 
 ## Still a design call
 
 The spec's example nests `steps` inside the initiative. The store is a flat list with `parent` and `order`, so grouping does not copy the record. `order` is the place in that list. It changes when a step is inserted. The id does not.
 
-Removing a step clears `parent` and leaves the record in the store. The spec would also keep a log line. The log is not in the core, so the record itself is what remains.
-
-A `doing`, `waiting`, or `blocked` record with no parent ages on the default 14 and 30 days. The spec states those thresholds per initiative.
+A `doing`, `waiting`, or `blocked` record with no parent ages on the default 14 and 30 days.
 
 Resuming a paused initiative sets `since` to now on the clocks that run, so the paused time does not count.
 
-A record that is already past `todo` can join an initiative only at or before the first unfinished required step. That is how a bar starts mid-stream without a later step looking started.
+A record that is already past `todo` can join an initiative only at or before the first unfinished required step.
 
-An imported row's `owner_type` is `user` until someone changes it. A short source date such as `Nov 2` uses the year of `changed`, and the previous year if that date would fall after `changed`.
+An imported row's `owner_type` is `user` until someone changes it. A short `resolved` value such as `Nov 2` becomes `done_on`, using the year of `changed`. That is the framework's done time, not a due date.
 
 The file lock is POSIX `flock`, held across the read and the write. The replace is atomic.
 
-`kind` is `initiative` or `record`, so a flat file can tell them apart. The spec's example uses structure instead of a tag.
+`kind` is `initiative` or `record`. The yellow window for a linked date is 7 days.
 
-## Still open
-
-The exclusion list allows "one optional due date per step at most." The data model has no due field, and the review says the base item has no place for a log row's event time. V1 does not add a due field.
-
-On a log row, `date` and `time` are when the event happened or when it comes due. For `doing`, `waiting`, and `done`, the adapter stores that instant on `since`. A due date in that position starts the staleness clock from the wrong moment. `todo` rows (open, new, unverified) leave `since` empty, so a due date on an open row is not stored.
-
-"The last required step" is read as the only required step: an initiative always keeps one required step. It is not "the last step in the list."
+"The last required step" means the only required step. An initiative always keeps one. Promote and demote record `by` and `changed`. Whose-move is recomputed from the new order and the required steps.

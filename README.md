@@ -11,7 +11,7 @@ This repository is the V1 library: plain Python, JSON on disk, no runtime depend
 1. **A task stays a task.** Start an initiative only when the work has more than one owner or hand-off, takes more than about a week, and has a one-sentence done line.
 2. **Compress, then compress again.** Use about 3 to 5 broad steps, each a verb plus a noun ("Create docs → Sign docs → Scan docs → Confirm set"). Detail lives inside a step as short notes. Merge before you add.
 3. **Write like the bot already does.** Plain, short sentences. Lead with whose move it is. At most 3 options plus a write-in, with the recommended one first. The library adds no writing rules.
-4. **One record.** A step, an initiative, an event-log row, and an inbox item share one shape: `id`, `name`, `owner`, `owner_type`, `status`, `note`, `by`, `changed`, optional `done_on`, optional `unverified`. A step adds `parent`, `order`, `deliverable`, `waiting_on` (one at most), `notes`, `since`, and `optional`. An initiative adds `done`, `started_by`, `request`, and `stale_days`. "Whose move" is the first step that is not done and not optional.
+4. **One record.** A step, an initiative, an event-log row, and an inbox item share one shape: `id`, `name`, `owner`, `owner_type`, `status`, `note`, `by`, `changed`, optional `done_on`, optional `unverified`. A step adds `parent`, `order`, `deliverable`, `waiting_on` (one at most), `notes`, `since`, and `optional`. An initiative adds `done`, `started_by`, `request`, and `stale_days`. A record may also hold `links` (`source` and `ref` only). "Whose move" is the first step that is not done and not optional.
 5. **Waiting is the only dependency.** Order is the plan. A step may name one plain-words wait: a person, a document, a date, or the previous step's deliverable. No links, lag, types, or graphs.
 
 ## Why
@@ -107,7 +107,18 @@ Pages, decision cards, copyable change lines, and a morning brief are the host's
 
 See [SPEC.md](SPEC.md). On disk the store is one flat list, version 1, so a free-range record can gain a `parent` later without being copied. `order` is its place among siblings and starts at 1. Ids are never renumbered. `show` prints an initiative with its steps nested; that nesting is a view, not the file.
 
-Timestamps are ISO-8601 with a numeric offset. `Z` is stored as `+00:00`. A time with no zone is rejected.
+Timestamps are ISO-8601 with a numeric offset. `Z` is stored as `+00:00`. A time with no zone is rejected. "Now" uses the host's local zone, unless the caller passes `zone`.
+
+Dates are not stored. `since` is when the status last changed. A link such as `{"source": "key-events", "ref": "evt-outline"}` lets `show`, `list`, and `move` ask `--dates events.json` at render time. The line can say `due Nov 1`. Urgency is red if that day has arrived, yellow for the next 7 days, and a step inherits the soonest date of a later required step. None of that is written back.
+
+```bash
+initiatives step add publish-the-field-guide "Collect figures" \
+  --owner Quinn --owner-type external --by Ada --before write-the-draft
+initiatives step promote sketch-a-cover --by Ada
+initiatives step demote sketch-a-cover --by Ada
+```
+
+`step add` also takes `--after` or `--at N`. Orders are renumbered. Whose-move follows the new order. An optional step can be promoted. Demoting the only required step is refused.
 
 `examples/eventlog.json` is a synthetic log. `initiatives import-eventlog` reads it and does not write it back.
 

@@ -6,16 +6,26 @@ The original offset is kept; instants are not rewritten to UTC.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, tzinfo, timezone
 
 from initiatives.errors import ValidationError
 
 
-def as_timestamp(when: datetime | str | None = None) -> str:
-    """Return a normalized timestamp. ``None`` means now, in UTC."""
+def now(zone: tzinfo | None = None) -> datetime:
+    """The host's current time. ``zone`` overrides the system local zone."""
+
+    if zone is None:
+        current = datetime.now().astimezone()
+    else:
+        current = datetime.now(zone)
+    return current.replace(microsecond=0)
+
+
+def as_timestamp(when: datetime | str | None = None, *, zone: tzinfo | None = None) -> str:
+    """Return a normalized timestamp. ``None`` means now, in the host zone."""
 
     if when is None:
-        when = datetime.now(timezone.utc)
+        when = now(zone)
     if isinstance(when, datetime):
         if when.tzinfo is None or when.utcoffset() is None:
             raise ValidationError("timestamps need a timezone")

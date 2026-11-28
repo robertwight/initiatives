@@ -103,7 +103,7 @@ Every object below is a base item (see "One record"); only the extra fields are 
   "owner": "lead-bot-name", "owner_type": "bot",
   "status": "doing",                    // doing = active; paused; done = closed
   "note": "Signing booked for next week",
-  "by": "lead-bot-name", "changed": "2026-11-26 14:20",
+  "by": "lead-bot-name", "changed": "2026-11-26T14:20:00-05:00",
   "done_on": null,
 
   "done": "Every gap is filled with a signed, filed document",   // initiative extra
@@ -115,11 +115,12 @@ Every object below is a base item (see "One record"); only the extra fields are 
       "id": "sign", "name": "Sign docs",
       "owner": "the user's name", "owner_type": "user",
       "status": "waiting", "note": "Notary confirmed; witnesses pending",
-      "by": "the user's name", "changed": "2026-11-23 09:10",
+      "by": "the user's name", "changed": "2026-11-23T09:10:00-05:00",
 
       "deliverable": "signed set",      // step extras; optional; done = this exists
       "waiting_on": "the notary's reply",  // optional; one wait only, plain words
-      "since": "2026-11-23",            // when it became current, or its status last changed
+      "since": "2026-11-23T09:10:00-05:00",  // when it became current, or its status last changed
+      "links": [ {"source": "calendar", "ref": "sign-docs"} ],  // pointer only; no date stored
       "optional": false,
       "notes": ["Book a notary and 2 witnesses", "Both signers attend"]
     }
@@ -132,6 +133,8 @@ Rules:
 - The order of `steps[]` is the plan. The only other dependency is a step's single `waiting_on` line.
 - **Ids are stable.** Numbers ("step 3") are for display only. Every log line and change line names the step by id.
 - **Whose move** is the first step that is not done and not optional (the current step). If there isn't one, the initiative is ready to close.
+- **Dates are not stored.** The host calendar owns dates. A record may hold `links` (`source` and `ref` only). A display asks the host for the date at render time. `since` is when the status last changed, not a due date. Stored timestamps are ISO-8601 with an offset; "now" and the local zone come from the host.
+- **`pending` and `log`** in the picture above are host concerns (proposals and the change list). A library store does not keep them.
 - **Closing** sets the initiative to done, with `done_on`; its `note` is the one-line outcome.
 - **Dropped steps:** removing a step takes it out of `steps[]` and keeps it in `log`. There is no "dropped" status.
 
@@ -220,7 +223,7 @@ Project tools drift toward managing minutiae. These are out on purpose:
 - Critical path and baselines
 - Resource leveling, effort points, and percent-complete estimates
 - Sub-sub-steps (detail lives in step notes)
-- A dates grid or Kanban columns (one optional due date per step at most)
+- A dates grid, a stored due date, or Kanban columns (the host calendar owns dates; the record may link to one)
 
 ## How it maps onto Grok Bot primitives
 | Need | Grok Bot primitive |

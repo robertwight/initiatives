@@ -9,6 +9,8 @@ import sys
 
 from initiatives import __version__
 from initiatives.adapters.eventlog import load_eventlog
+from initiatives.adapters.keyevents import KeyEventsDateProvider
+from initiatives.dates import DateNote, annotate
 from initiatives.errors import InitiativesError
 from initiatives.model import OWNER_TYPES, STATUSES, Item
 from initiatives.query import format_move
@@ -17,13 +19,15 @@ from initiatives.store import Store
 
 def main(argv: list[str] | None = None) -> int:
     raw = list(sys.argv[1:] if argv is None else argv)
-    chosen_store, chosen_json, rest = _pull_globals(raw)
+    chosen_store, chosen_json, chosen_dates, rest = _pull_globals(raw)
     parser = _parser()
     args = parser.parse_args(rest)
     if chosen_store is not None:
         args.store = chosen_store
     if chosen_json:
         args.json = True
+    if chosen_dates is not None:
+        args.dates = chosen_dates
     function = getattr(args, "func", None)
     if function is None:
         parser.print_help()
@@ -35,10 +39,11 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
 
-def _pull_globals(argv: list[str]) -> tuple[str | None, bool, list[str]]:
-    """Accept --store and --json before or after the subcommand."""
+def _pull_globals(argv: list[str]) -> tuple[str | None, bool, str | None, list[str]]:
+    """Accept --store, --json, and --dates before or after the subcommand."""
 
     store = None
+    dates = None
     as_json = False
     rest: list[str] = []
     index = 0
@@ -56,9 +61,17 @@ def _pull_globals(argv: list[str]) -> tuple[str | None, bool, list[str]]:
             store = arg.split("=", 1)[1]
             index += 1
             continue
+        if arg == "--dates" and index + 1 < len(argv):
+            dates = argv[index + 1]
+            index += 2
+            continue
+        if arg.startswith("--dates="):
+            dates = arg.split("=", 1)[1]
+            index += 1
+            continue
         rest.append(arg)
         index += 1
-    return store, as_json, rest
+    return store, as_json, dates, rest
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -77,6 +90,11 @@ def _parser() -> argparse.ArgumentParser:
         help="store file (env INITIATIVES_STORE, default ./initiatives.json)",
     )
     common.add_argument("--json", action="store_true", help="print JSON instead of text")
+    common.add_argument(
+        "--dates",
+        default=os.environ.get("INITIATIVES_DATES"),
+        help="key-events JSON read at display time (env INITIATIVES_DATES); dates are not stored",
+    )
     commands = parser.add_subparsers(dest="command")
 
     create = commands.add_parser("create-initiative", parents=[common], help="open an initiative")
@@ -104,6 +122,31 @@ def _parser() -> argparse.ArgumentParser:
     step.add_argument("--order", type=int)
     step.add_argument("--id")
     step.set_defaults(func=_add_step)
+
+    step_cmd = commands.add_parser("step", help="insert a step, or change whether it is required")
+    step_commands = step_cmd.add_subparsers(dest="step_command")
+    step_add = step_commands.add_parser("add", parents=[common], help="insert a step at a position")
+    step_add.add_argument("initiative")
+    step_add.add_argument("name")
+    step_add.add_argument("--owner", required=True)
+    step_add.add_argument("--owner-type", required=True, choices=OWNER_TYPES)
+    step_add.add_argument("--by", required=True)
+    step_add.add_argument("--deliverable")
+    step_add.add_argument("--optional", action="store_true")
+    step_add.add_argument("--id")
+    place = step_add.add_mutually_exclusive_group()
+    place.add_argument("--after", help="insert after this step id")
+    place.add_argument("--before", help="insert before this step id")
+    place.add_argument("--at", type=int, help="1-based position")
+    step_add.set_defaults(func=_step_add)
+    step_promote = step_commands.add_parser("promote", parents=[common], help="make an optional step required")
+    step_promote.add_argument("id")
+    step_promote.add_argument("--by", required=True)
+    step_promote.set_defaults(func=_promote)
+    step_demote = step_commands.add_parser("demote", parents=[common], help="make a required step optional")
+    step_demote.add_argument("id")
+    step_demote.add_argument("--by", required=True)
+    step_demote.set_defaults(func=_demote)
 
     record = commands.add_parser("add-record", parents=[common], help="capture a free-range record")
     record.add_argument("name")
@@ -211,6 +254,33 @@ def _add_step(args: argparse.Namespace) -> int:
     return _emit(args, item)
 
 
+def _step_add(args: argparse.Namespace) -> int:
+    item = _store(args).add_step(
+        args.initiative,
+        args.name,
+        owner=args.owner,
+        owner_type=args.owner_type,
+        by=args.by,
+        deliverable=args.deliverable,
+        optional=args.optional,
+        order=args.at,
+        after=args.after,
+        before=args.before,
+        id=args.id,
+    )
+    return _emit(args, item)
+
+
+def _promote(args: argparse.Namespace) -> int:
+    item = _store(args).promote(args.id, by=args.by)
+    return _emit(args, item)
+
+
+def _demote(args: argparse.Namespace) -> int:
+    item = _store(args).demote(args.id, by=args.by)
+    return _emit(args, item)
+
+
 def _add_record(args: argparse.Namespace) -> int:
     item = _store(args).create_record(
         args.name,
@@ -261,23 +331,36 @@ def _remove(args: argparse.Namespace) -> int:
 
 
 def _move(args: argparse.Namespace) -> int:
-    moves = _store(args).whose_move()
+    store = _store(args)
+    moves = store.whose_move()
     if args.initiative:
         moves = [move for move in moves if move.initiative_id == args.initiative]
+    notes = _date_notes(args, store.items())
     if args.json:
-        print(json.dumps([move.to_dict() for move in moves], indent=2, ensure_ascii=False))
+        payload = []
+        for move in moves:
+            body = move.to_dict()
+            _attach_display(body, notes.get(move.step_id or ""))
+            payload.append(body)
+        print(json.dumps(payload, indent=2, ensure_ascii=False))
     elif not moves:
         print("no open moves")
     else:
         for move in moves:
-            print(format_move(move))
+            print(_with_date(format_move(move), notes.get(move.step_id or "")))
     return 0
 
 
 def _list(args: argparse.Namespace) -> int:
     items = _store(args).items()
+    notes = _date_notes(args, items)
     if args.json:
-        print(json.dumps([item.to_dict() for item in items], indent=2, ensure_ascii=False))
+        payload = []
+        for item in items:
+            body = item.to_dict()
+            _attach_display(body, notes.get(item.id))
+            payload.append(body)
+        print(json.dumps(payload, indent=2, ensure_ascii=False))
         return 0
     initiatives = [item for item in items if item.kind == "initiative"]
     steps: dict[str, list] = {}
@@ -298,20 +381,38 @@ def _list(args: argparse.Namespace) -> int:
                 tail += "  optional"
             if step.waiting_on:
                 tail += f"  waiting on {step.waiting_on}"
+            note = notes.get(step.id)
+            if note:
+                tail += f"  {note.label}"
+                if note.urgency:
+                    tail += f"  {note.urgency}"
             print(f"  {step.order}  {step.id}  {step.status}  {step.owner}  {step.name}{tail}")
     for item in free:
-        print(f"record  {item.id}  {item.status}  {item.owner}  {item.name}")
+        tail = ""
+        note = notes.get(item.id)
+        if note:
+            tail = f"  {note.label}"
+            if note.urgency:
+                tail += f"  {note.urgency}"
+        print(f"record  {item.id}  {item.status}  {item.owner}  {item.name}{tail}")
     return 0
 
 
 def _show(args: argparse.Namespace) -> int:
     store = _store(args)
+    items = store.items()
     item = store.get(args.id)
+    notes = _date_notes(args, items)
     body = item.to_dict()
+    _attach_display(body, notes.get(item.id))
     if item.kind == "initiative":
-        children = [row for row in store.items() if row.parent == item.id]
+        children = [row for row in items if row.parent == item.id]
         children.sort(key=lambda row: row.order or 0)
-        body["steps"] = [row.to_dict() for row in children]
+        body["steps"] = []
+        for row in children:
+            step = row.to_dict()
+            _attach_display(step, notes.get(row.id))
+            body["steps"].append(step)
     print(json.dumps(body, indent=2, ensure_ascii=False))
     return 0
 
@@ -329,6 +430,30 @@ def _import(args: argparse.Namespace) -> int:
 
 def _store(args: argparse.Namespace) -> Store:
     return Store(args.store)
+
+
+def _date_notes(args: argparse.Namespace, items: list[Item]) -> dict[str, DateNote]:
+    path = getattr(args, "dates", None)
+    if not path:
+        return {}
+    return annotate(items, KeyEventsDateProvider(path))
+
+
+def _attach_display(body: dict, note: DateNote | None) -> None:
+    if note is None:
+        return
+    body["display"] = {"label": note.label, "urgency": note.urgency, "inherited": note.inherited}
+
+
+def _with_date(line: str, note: DateNote | None) -> str:
+    if note is None:
+        return line
+    extra = note.label
+    if note.inherited:
+        extra += " (from a later step)"
+    if note.urgency:
+        extra += f", {note.urgency}"
+    return f"{line}, {extra}"
 
 
 def _emit(args: argparse.Namespace, item: Item) -> int:

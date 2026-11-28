@@ -298,6 +298,61 @@ class RuleTests(unittest.TestCase):
         with self.assertRaises(ValidationError):
             self.store.remove_step(done.id, by="Ada", when=NOW)
 
+    def test_insert_and_promote_recompute_whose_move(self):
+        guide = self.initiative()
+        draft = self.step(guide, "Write the draft")
+        earlier = self.store.add_step(
+            guide.id,
+            "Collect figures",
+            owner="Quinn",
+            owner_type="external",
+            by="Ada",
+            before=draft.id,
+            when=NOW,
+        )
+        self.assertEqual([earlier.order, self.store.get(draft.id).order], [1, 2])
+        self.assertEqual(self.store.whose_move(now=NOW)[0].whose, "Quinn")
+        later = self.store.add_step(
+            guide.id,
+            "Publish it",
+            owner="North",
+            owner_type="bot",
+            by="Ada",
+            after=draft.id,
+            when=NOW,
+        )
+        self.assertEqual(later.order, 3)
+        self.assertEqual(self.store.whose_move(now=NOW)[0].step_id, earlier.id)
+        sketch = self.store.add_step(
+            guide.id,
+            "Sketch a cover",
+            owner="North",
+            owner_type="bot",
+            by="Ada",
+            before=earlier.id,
+            optional=True,
+            when=NOW,
+        )
+        self.assertEqual(sketch.order, 1)
+        self.assertEqual(self.store.whose_move(now=NOW)[0].whose, "Quinn")
+        promoted = self.store.promote(sketch.id, by="Ada", when=NOW)
+        self.assertFalse(promoted.optional)
+        self.assertEqual(promoted.by, "Ada")
+        self.assertEqual(promoted.changed, NOW)
+        self.assertEqual(self.store.whose_move(now=NOW)[0].whose, "North")
+        self.assertEqual(self.store.whose_move(now=NOW)[0].step_id, sketch.id)
+        demoted = self.store.demote(sketch.id, by="North", when=NOW)
+        self.assertTrue(demoted.optional)
+        self.assertEqual(demoted.by, "North")
+        self.assertEqual(self.store.whose_move(now=NOW)[0].whose, "Quinn")
+        self.store.demote(earlier.id, by="Ada", when=NOW)
+        self.store.demote(later.id, by="Ada", when=NOW)
+        with self.assertRaises(ValidationError):
+            self.store.demote(draft.id, by="Ada", when=NOW)
+        self.assertEqual(self.store.whose_move(now=NOW)[0].step_id, draft.id)
+        orders = [step.order for step in self.store.items() if step.parent == guide.id]
+        self.assertEqual(sorted(orders), [1, 2, 3, 4])
+
 
 if __name__ == "__main__":
     unittest.main()

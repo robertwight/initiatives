@@ -139,15 +139,25 @@ class Store:
         optional: bool = False,
         note: str = "",
         order: int | None = None,
+        after: str | None = None,
+        before: str | None = None,
         id: str | None = None,
         when: datetime | str | None = None,
     ) -> Item:
-        """Append a ``todo`` step, or insert it at a 1-based ``order``."""
+        """Append a ``todo`` step, or insert it at ``order``, ``after``, or ``before``.
 
+        ``order`` is 1-based. ``after`` and ``before`` name a sibling step.
+        Orders are renumbered. Whose-move follows the new order.
+        """
+
+        if sum(value is not None for value in (order, after, before)) > 1:
+            raise ValidationError("pass one of order, after, or before")
         now = as_timestamp(when)
         with self._hold(True):
             items = self._read()
             _initiative(items, initiative_id)
+            if after is not None or before is not None:
+                order = _anchor_order(items, initiative_id, after=after, before=before)
             step = Item(
                 id=_allocate(items, name, id),
                 kind="record",
@@ -164,6 +174,42 @@ class Store:
             placed = _place(items + [step], step.id, initiative_id, order, by, now)
             saved = self._commit(placed, now)
             return _must(saved, step.id)
+
+    def promote(self, record_id: str, *, by: str, when: datetime | str | None = None) -> Item:
+        """Make an optional step required. ``by`` and ``changed`` are recorded."""
+
+        return self._set_optional(record_id, False, by=by, when=when)
+
+    def demote(self, record_id: str, *, by: str, when: datetime | str | None = None) -> Item:
+        """Make a required step optional, unless it is the only required step."""
+
+        return self._set_optional(record_id, True, by=by, when=when)
+
+    def _set_optional(
+        self,
+        record_id: str,
+        optional: bool,
+        *,
+        by: str,
+        when: datetime | str | None,
+    ) -> Item:
+        now = as_timestamp(when)
+        with self._hold(True):
+            items = self._read()
+            item = _must(items, record_id)
+            if item.kind != "record":
+                raise ValidationError("optional belongs on a step")
+            if optional and not item.optional and item.parent is not None:
+                others = [
+                    step
+                    for step in items
+                    if step.parent == item.parent and not step.optional and step.id != item.id
+                ]
+                if not others:
+                    raise ValidationError("an initiative keeps its last required step")
+            updated = replace(item, optional=optional, by=by, changed=now)
+            saved = self._commit(_swap(items, updated), now)
+            return _must(saved, record_id)
 
     def group(
         self,
@@ -466,6 +512,24 @@ def _must(items: list[Item], item_id: str) -> Item:
         if item.id == item_id:
             return item
     raise NotFoundError(f"no item {item_id!r}")
+
+
+def _anchor_order(
+    items: list[Item],
+    initiative_id: str,
+    *,
+    after: str | None,
+    before: str | None,
+) -> int:
+    anchor_id = after if after is not None else before
+    anchor = _must(items, anchor_id or "")
+    if anchor.parent != initiative_id:
+        raise ValidationError(f"{anchor.id!r} is not a step of {initiative_id!r}")
+    if anchor.order is None:
+        raise ValidationError(f"{anchor.id!r} has no order")
+    if after is not None:
+        return anchor.order + 1
+    return anchor.order
 
 
 def _initiative(items: list[Item], initiative_id: str) -> Item:

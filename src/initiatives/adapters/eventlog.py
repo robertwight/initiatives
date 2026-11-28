@@ -13,10 +13,11 @@ Status maps like this:
 - ``Resolved``, ``handled``, and ``closed`` become ``done``, with ``done_on``
 - ``Unverified`` becomes ``todo`` with ``unverified`` set
 
-``date`` and ``time`` have no zone of their own. On a row that is already
-doing, waiting, or done, they are stored on ``since`` in the offset of
-``changed``. The core has no separate event-time field. A row with two
-owners (``Ada / Quinn``) keeps the first as ``owner`` and the rest in ``note``.
+``date`` and ``time`` are not copied. ``since`` is the row's ``changed``
+time: when that status was last written, not when the event happened or
+comes due. The row is linked as ``{"source": "key-events", "ref": "<id>"}``
+so a display can read the date back from the source. A row with two owners
+(``Ada / Quinn``) keeps the first as ``owner`` and the rest in ``note``.
 ``owner_type`` is ``user`` until a person says otherwise. The source file is
 never rewritten.
 """
@@ -30,7 +31,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from initiatives.errors import AdapterError, ValidationError
-from initiatives.model import Item
+from initiatives.model import Item, Link
 from initiatives.timeutil import normalize, parse
 
 _KEYS = ("id", "date", "time", "event", "status", "owner", "update", "resolved", "by", "changed")
@@ -99,7 +100,7 @@ def map_event(row: object) -> Item:
     offset = parse(changed).utcoffset()
     if offset is None:
         raise AdapterError("changed needs a timezone")
-    since = None if status == "todo" else _event_instant(row["date"], row["time"], offset)
+    since = changed
     update = _blank(row["update"])
     resolved = _blank(row["resolved"])
     if status != "done" and resolved:
@@ -133,6 +134,7 @@ def map_event(row: object) -> Item:
         waiting_on=person,
         notes=tuple(parts),
         since=since,
+        links=(Link(source="key-events", ref=_text(row["id"], "id")),),
     )
 
 
@@ -187,19 +189,6 @@ def _changed(value: object) -> str:
         return normalize(value)
     except ValidationError as exc:
         raise AdapterError(str(exc)) from exc
-
-
-def _event_instant(date: object, time: object, offset: timedelta) -> str:
-    if not isinstance(date, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", date):
-        raise AdapterError(f"date must be YYYY-MM-DD, got {date!r}")
-    if not isinstance(time, str) or not re.fullmatch(r"\d{2}:\d{2}(:\d{2})?", time):
-        raise AdapterError(f"time must be HH:MM or HH:MM:SS, got {time!r}")
-    clock = time if len(time) == 8 else f"{time}:00"
-    try:
-        parsed = datetime.fromisoformat(f"{date}T{clock}")
-    except ValueError as exc:
-        raise AdapterError(f"bad date or time: {date} {time}") from exc
-    return parsed.replace(tzinfo=timezone(offset), microsecond=0).isoformat()
 
 
 def _resolved(value: str, changed: str, offset: timedelta) -> tuple[str | None, str | None]:

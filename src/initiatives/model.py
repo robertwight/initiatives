@@ -71,7 +71,16 @@ FIELD_NAMES = (
     "started_by",
     "request",
     "stale_days",
+    "links",
 )
+
+
+@dataclass(frozen=True, slots=True)
+class Link:
+    """A pointer at a host record. No date is stored here."""
+
+    source: str
+    ref: str
 
 
 def slugify(name: str, taken: set[str]) -> str:
@@ -115,6 +124,7 @@ class Item:
     started_by: str | None = None
     request: str = ""
     stale_days: tuple[int, int] | None = None
+    links: tuple[Link, ...] = ()
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "id", _identifier(self.id))
@@ -139,6 +149,7 @@ class Item:
         object.__setattr__(self, "started_by", _started_by(self.started_by))
         object.__setattr__(self, "request", _request(self.request))
         object.__setattr__(self, "stale_days", _stale_days(self.stale_days))
+        object.__setattr__(self, "links", _links(self.links))
         _check_shape(self)
 
     @classmethod
@@ -159,6 +170,8 @@ class Item:
         values["unverified"] = False
         values["notes"] = ()
         values["optional"] = False
+        values["links"] = ()
+        values["request"] = ""
         for key in FIELD_NAMES:
             if key in raw:
                 values[key] = raw[key]
@@ -170,8 +183,12 @@ class Item:
         body: dict[str, Any] = {}
         for name in FIELD_NAMES:
             value = getattr(self, name)
-            if name in ("notes", "stale_days") and value is not None:
+            if name == "notes":
                 value = list(value)
+            elif name == "stale_days" and value is not None:
+                value = list(value)
+            elif name == "links":
+                value = [{"source": link.source, "ref": link.ref} for link in value]
             body[name] = value
         return body
 
@@ -342,6 +359,30 @@ def _request(value: object) -> str:
     if len(text) > 300:
         raise ValidationError("request is longer than 300 characters")
     return text
+
+
+def _links(value: object) -> tuple[Link, ...]:
+    if value is None:
+        return ()
+    if isinstance(value, str) or not isinstance(value, (list, tuple)):
+        raise ValidationError("links must be a list of {source, ref}")
+    if len(value) > 20:
+        raise ValidationError("a record holds at most 20 links")
+    cleaned: list[Link] = []
+    for entry in value:
+        if isinstance(entry, Link):
+            cleaned.append(entry)
+            continue
+        if not isinstance(entry, Mapping):
+            raise ValidationError("a link is {source, ref}")
+        extra = set(entry) - {"source", "ref"}
+        if extra:
+            names = ", ".join(sorted(str(key) for key in extra))
+            raise ValidationError(f"a link stores source and ref, not {names}")
+        if "source" not in entry or "ref" not in entry:
+            raise ValidationError("a link needs source and ref")
+        cleaned.append(Link(source=_line(entry["source"], "source", 80), ref=_line(entry["ref"], "ref", 128)))
+    return tuple(cleaned)
 
 
 def _stale_days(value: object) -> tuple[int, int] | None:

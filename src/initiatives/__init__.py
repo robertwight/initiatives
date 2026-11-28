@@ -5,6 +5,8 @@ and a done line. Nothing here is a Gantt chart.
 """
 
 from initiatives.adapters.eventlog import load_eventlog
+from initiatives.adapters.keyevents import KeyEventsDateProvider
+from initiatives.dates import DateNote, DateProvider, LinkedDate, annotate
 from initiatives.errors import (
     AdapterError,
     InitiativesError,
@@ -22,6 +24,7 @@ from initiatives.model import (
     STATUSES,
     Item,
     Kind,
+    Link,
     Move,
     OwnerType,
     Status,
@@ -40,8 +43,13 @@ __all__ = [
     "STATUSES",
     "AdapterError",
     "InitiativesError",
+    "DateNote",
+    "DateProvider",
     "Item",
+    "KeyEventsDateProvider",
     "Kind",
+    "Link",
+    "LinkedDate",
     "Move",
     "NotFoundError",
     "OwnerHook",
@@ -50,6 +58,7 @@ __all__ = [
     "Store",
     "StoreError",
     "ValidationError",
+    "annotate",
     "color_of",
     "format_move",
     "load_eventlog",

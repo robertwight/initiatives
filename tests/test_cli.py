@@ -152,6 +152,80 @@ class CliTests(unittest.TestCase):
         self.assertEqual(shown["waiting_on"], "Quinn")
         self.assertFalse(shown["unverified"])
 
+    def test_step_add_promote_and_display_date(self):
+        self.run_cli(
+            "create-initiative",
+            "Publish the field guide",
+            "--owner",
+            "Ada",
+            "--owner-type",
+            "user",
+            "--done-line",
+            DONE,
+            "--by",
+            "Ada",
+        )
+        self.run_cli(
+            "add-step",
+            "publish-the-field-guide",
+            "Write the draft",
+            "--owner",
+            "Ada",
+            "--owner-type",
+            "user",
+            "--by",
+            "Ada",
+        )
+        code, out, err = self.run_cli(
+            "step",
+            "add",
+            "publish-the-field-guide",
+            "Collect figures",
+            "--owner",
+            "Quinn",
+            "--owner-type",
+            "external",
+            "--by",
+            "Ada",
+            "--before",
+            "write-the-draft",
+        )
+        self.assertEqual(code, 0, err)
+        self.assertEqual(out.strip(), "collect-figures")
+        code, out, err = self.run_cli("move")
+        self.assertIn("Quinn's move", out)
+        code, out, err = self.run_cli(
+            "step",
+            "add",
+            "publish-the-field-guide",
+            "Sketch a cover",
+            "--owner",
+            "North",
+            "--owner-type",
+            "bot",
+            "--by",
+            "Ada",
+            "--before",
+            "collect-figures",
+            "--optional",
+        )
+        self.assertEqual(code, 0, err)
+        code, out, err = self.run_cli("step", "promote", "sketch-a-cover", "--by", "Ada")
+        self.assertEqual(code, 0, err)
+        code, out, err = self.run_cli("move")
+        self.assertIn("North's move", out)
+        code, out, err = self.run_cli("step", "demote", "sketch-a-cover", "--by", "Ada")
+        self.assertEqual(code, 0, err)
+        code, out, err = self.run_cli("move")
+        self.assertIn("Quinn's move", out)
+        code, out, err = self.run_cli("import-eventlog", str(FIXTURE))
+        self.assertEqual(code, 0, err)
+        code, out, err = self.run_cli("--dates", str(FIXTURE), "show", "evt-outline")
+        self.assertEqual(code, 0, err)
+        shown = json.loads(out)
+        self.assertEqual(shown["display"]["label"], "due Nov 1")
+        self.assertNotIn("2026-11-01", json.dumps({key: shown[key] for key in shown if key != "display"}))
+
 
 if __name__ == "__main__":
     unittest.main()

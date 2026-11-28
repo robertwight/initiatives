@@ -4,7 +4,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 
 from initiatives import Item, ValidationError
-from initiatives.timeutil import normalize
+from initiatives.timeutil import as_timestamp, normalize, parse
 
 
 WHEN = "2026-11-28T12:00:00+00:00"
@@ -107,6 +107,18 @@ class ModelTests(unittest.TestCase):
             record(notes="not a list")
         with self.assertRaises(ValidationError):
             record(optional="yes")
+
+    def test_a_link_stores_no_date(self):
+        linked = record(links=[{"source": "key-events", "ref": "evt-outline"}])
+        self.assertEqual(linked.links[0].source, "key-events")
+        self.assertEqual(linked.links[0].ref, "evt-outline")
+        with self.assertRaises(ValidationError):
+            record(links=[{"source": "calendar", "ref": "evt-1", "date": "2026-12-06"}])
+
+    def test_now_uses_the_host_zone(self):
+        stamped = as_timestamp(zone=timezone(timedelta(hours=-5)))
+        self.assertTrue(stamped.endswith("-05:00"))
+        self.assertIsNotNone(parse(as_timestamp()).utcoffset())
 
     def test_offset_is_preserved(self):
         zoned = datetime(2026, 11, 28, 7, 0, tzinfo=timezone(timedelta(hours=-5)))

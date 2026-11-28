@@ -29,7 +29,9 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(outline.note, "Outline is in the shared folder")
         self.assertFalse(outline.unverified)
         self.assertIsNone(outline.parent)
-        self.assertEqual(outline.since, "2026-11-01T09:00:00+00:00")
+        self.assertEqual(outline.since, "2026-11-02T16:00:00+00:00")
+        self.assertEqual([(link.source, link.ref) for link in outline.links], [("key-events", "evt-outline")])
+        self.assertNotIn("2026-11-01", json.dumps(outline.to_dict()))
 
         draft = items["evt-draft"]
         self.assertEqual(draft.status, "doing")
@@ -41,13 +43,13 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(review.status, "waiting")
         self.assertEqual(review.owner, "Quinn")
         self.assertEqual(review.waiting_on, "Quinn")
-        self.assertEqual(review.since, "2026-11-05T15:00:00-05:00")
+        self.assertEqual(review.since, "2026-11-05T15:10:00-05:00")
         self.assertNotEqual(review.owner, "Ada")
 
         figures = items["evt-figures"]
         self.assertEqual(figures.status, "todo")
         self.assertEqual(figures.owner, "Quinn")
-        self.assertIsNone(figures.since)
+        self.assertEqual(figures.since, "2026-11-06T10:00:00+00:00")
         self.assertFalse(figures.unverified)
         for item in items.values():
             self.assertEqual(item.owner_type, "user")
@@ -133,7 +135,7 @@ class AdapterTests(unittest.TestCase):
         unverified = map_event(dict(base, id="evt-open", status="Unverified", update=""))
         self.assertEqual(unverified.status, "todo")
         self.assertTrue(unverified.unverified)
-        self.assertIsNone(unverified.since)
+        self.assertEqual(unverified.since, base["changed"])
         shared = map_event(dict(base, id="evt-shared", status="Open", owner="Ada / Quinn", update=""))
         self.assertEqual(shared.owner, "Ada")
         self.assertEqual(shared.note, "also Quinn")
