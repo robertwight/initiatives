@@ -51,14 +51,14 @@ def validate_collection(items: list[Item]) -> None:
 
     grouped: dict[str, list[Item]] = defaultdict(list)
     for item in items:
-        if item.kind != "record" or item.initiative_id is None:
+        if item.kind != "record" or item.parent is None:
             continue
-        parent = by_id.get(item.initiative_id)
+        parent = by_id.get(item.parent)
         if parent is None:
-            raise ValidationError(f"no initiative {item.initiative_id!r}")
+            raise ValidationError(f"no initiative {item.parent!r}")
         if parent.kind != "initiative":
-            raise ValidationError(f"{item.initiative_id!r} is not an initiative")
-        grouped[item.initiative_id].append(item)
+            raise ValidationError(f"{item.parent!r} is not an initiative")
+        grouped[item.parent].append(item)
 
     for initiative_id, steps in grouped.items():
         orders = sorted(step.order or 0 for step in steps)
@@ -85,8 +85,8 @@ def fill_current_since(items: list[Item], now: str) -> list[Item]:
     for item in items:
         if item.kind == "initiative":
             parents[item.id] = item
-        elif item.initiative_id:
-            grouped[item.initiative_id].append(item)
+        elif item.parent:
+            grouped[item.parent].append(item)
 
     updates: dict[str, Item] = {}
     for initiative_id, parent in parents.items():
@@ -103,7 +103,7 @@ def fill_current_since(items: list[Item], now: str) -> list[Item]:
 def restart_step_clocks(items: list[Item], initiative_id: str, now: str) -> list[Item]:
     """On resume, running clocks start again so the pause does not count."""
 
-    steps = [item for item in items if item.initiative_id == initiative_id]
+    steps = [item for item in items if item.parent == initiative_id]
     current = current_step(steps)
     current_id = current.id if current is not None else None
     restarted: dict[str, Item] = {}
@@ -119,7 +119,7 @@ def restart_step_clocks(items: list[Item], initiative_id: str, now: str) -> list
 def start_close_clock(items: list[Item], initiative_id: str, now: str) -> list[Item]:
     """When the last required step finishes, the close clock starts then."""
 
-    steps = [item for item in items if item.initiative_id == initiative_id]
+    steps = [item for item in items if item.parent == initiative_id]
     required = [step for step in steps if not step.optional]
     if not required or any(step.status != "done" for step in required):
         return items

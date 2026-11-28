@@ -1,10 +1,32 @@
-# Initiatives
+# Initiatives for Grok Bots
 
-A deliberately small project-tracking model for assistant bots.
+A one-bar project framework for AI assistants. It distills Gantt charts and Kanban boards into one idea:
 
-An initiative is a name, one owner, a done line, and an ordered list of steps. Order is the only dependency. The question the model answers is: whose move is it, and is that clock fresh, slowing, or stuck?
+> Every initiative is a goal, a done line, and one bar of owned steps. The bar tells you whose move it is.
 
-It is MIT licensed and has no runtime dependencies. A host installs it, points it at a JSON file, and shares that file between bots.
+This repository is the V1 library: plain Python, JSON on disk, no runtime dependencies. Free to use, fork, and adapt (MIT). The full model is in [SPEC.md](SPEC.md).
+
+## Five core rules
+
+1. **A task stays a task.** Start an initiative only when the work has more than one owner or hand-off, takes more than about a week, and has a one-sentence done line.
+2. **Compress, then compress again.** Use about 3 to 5 broad steps, each a verb plus a noun ("Create docs → Sign docs → Scan docs → Confirm set"). Detail lives inside a step as short notes. Merge before you add.
+3. **Write like the bot already does.** Plain, short sentences. Lead with whose move it is. At most 3 options plus a write-in, with the recommended one first. The library adds no writing rules.
+4. **One record.** A step, an initiative, an event-log row, and an inbox item share one shape: `id`, `name`, `owner`, `owner_type`, `status`, `note`, `by`, `changed`, optional `done_on`, optional `unverified`. A step adds `parent`, `order`, `deliverable`, `waiting_on` (one at most), `notes`, `since`, and `optional`. An initiative adds `done`, `started_by`, `request`, and `stale_days`. "Whose move" is the first step that is not done and not optional.
+5. **Waiting is the only dependency.** Order is the plan. A step may name one plain-words wait: a person, a document, a date, or the previous step's deliverable. No links, lag, types, or graphs.
+
+## Why
+
+Project tools ask people to maintain charts. With an assistant, you say what you want in chat. The bot drafts the steps, keeps the record current, and asks only when a decision is yours.
+
+## How it works
+
+1. **Start.** Work starts as a task. When it turns into a back-and-forth with more than one owner, the bot asks: "This is turning into a project. Want me to track it?"
+2. **Define done.** One sentence on what it delivers. The field is `done`.
+3. **Plan steps.** Steps grow as the work reveals them, about 3 to 5 broad ones, each with an owner (you, a bot, or an outside party). No full plan up front.
+4. **Adjust.** Rename a step, insert one, take one off the initiative, or reopen one. Inserting, removing, changing the done line, and closing wait for the user. Routine status changes are just writes.
+5. **Close.** When the last required step is done, whose-move says `confirm close`. You confirm. Nothing closes on its own. The outcome is the initiative's one-line `note`.
+
+An initiative's own status is only `doing` (active), `paused`, or `done` (closed). Steps use the full set: `todo`, `doing`, `waiting`, `paused`, `blocked`, `done`.
 
 ## Install
 
@@ -42,9 +64,7 @@ initiatives done collect-figure-sources --by Quinn
 initiatives move
 ```
 
-Ids are slugs of the name: lowercase, punctuation turned into hyphens. The first `move` is Quinn, waiting on the photo archive. Grouping the in-progress record at position 1 put the ball there. The second `move` is Ada, on "Write the draft".
-
-The same calls exist on `Store`:
+Ids are slugs of the name. The first `move` is Quinn, waiting on the photo archive, because the in-progress record joined at position 1. The second is Ada, on "Write the draft". `--done` is the same flag as `--done-line`.
 
 ```python
 from initiatives import Store
@@ -54,105 +74,60 @@ guide = store.create_initiative(
     "Publish the field guide",
     owner="Ada",
     owner_type="user",
-    done_line="The guide is on the site and a colleague can follow it without asking.",
-    by="Ada",
-)
-store.add_step(
-    guide.id,
-    "Write the draft",
-    owner="Ada",
-    owner_type="user",
-    deliverable="Field guide",
+    done="The guide is on the site and a colleague can follow it without asking.",
     by="Ada",
 )
 for move in store.whose_move():
-    print(move.whose, move.step_name, move.staleness)
+    print(move.whose, move.step_name, move.color, move.age_days)
 ```
 
-`initiatives --json` prints the record instead of the id. `initiatives show <id>` prints one record. For an initiative, that view also includes its steps in order. The file itself stays a flat list.
+## The bar
 
-## The record
+The library does not draw the bar. `Move.color` is the color a host should paint:
 
-Every row in the file is one record.
-
-| Field | Meaning |
+| Token | Means |
 | --- | --- |
-| `id`, `name` | Stable id, and a single-line name |
-| `kind` | `initiative` or `record` |
-| `owner`, `owner_type` | One owner. Type is `user`, `bot`, or `external` |
-| `status` | `todo`, `doing`, `waiting`, `paused`, `blocked`, `done` |
-| `note` | One-line summary. `notes` is a list of sentences, not sub-steps |
-| `by`, `changed` | Who last changed it, and when |
-| `done_on` | Set only when status is `done` |
-| `unverified` | The host has not checked this row. Imports set it |
-| `initiative_id`, `order` | Set together when a record is a step. Order starts at 1 |
-| `waiting_on` | One plain-words phrase, and only while status is `waiting` |
-| `since` | When the current clock started |
-| `optional` | An optional step does not hold the ball |
-| `deliverable` | The name of what the step produces. Done means it exists |
-| `done_line` | Initiatives only. The sentence that says it is finished |
-| `slowing_days`, `stuck_days` | Initiatives only. Default 14 and 30 |
+| `green` | Done |
+| `blue` | A user's step, when nothing above applies |
+| `gray` | A bot's step |
+| `dark` | An outside party's step |
+| `red` | Blocked, or past the red day (default 30) |
+| `yellow` | Past the yellow day (default 14), and not red |
+| `paused` | Paused. The clock stops |
 
-A free-range record has no `initiative_id`. Group it later, including while it is already `doing`.
+Precedence is done, then paused, then blocked, then yellow or red, then the owner color. The current step is the tall one. Later steps fade. Optional steps are dashed, and they never go yellow or red from age. `stale_days` is `[yellow, red]`, default `[14, 30]`, set on the initiative. Age `0` reads as "started today".
 
-```json
-{
-  "version": 1,
-  "items": []
-}
-```
+## What's deliberately not here
 
-## Rules
+Dependency links or types, lag, critical path, baselines, resource leveling, percent-complete estimates, sub-steps, a dates grid, and Kanban columns. Order is the plan, waiting is the only dependency, and color is the status.
 
-- After the first required step that is not done, later required steps stay `todo`. That is the whole dependency model.
-- `waiting` needs one phrase. Leaving `waiting` clears it. The owner does not change.
-- An initiative does not close itself. When the required steps are done, whose-move is `confirm close`. Mark the initiative done yourself.
-- A paused or done initiative stops every clock under it. Resume starts them again, so the pause does not count.
-- `blocked` still ages. It is a status, not a kind of staleness.
-- Timestamps are ISO-8601 with an offset. `Z` is stored as `+00:00`. Naive times are rejected. The offset you wrote is the offset that is stored.
+Pages, decision cards, copyable change lines, and a morning brief are the host's. The library stores the record and answers whose move it is.
 
-Whose-move returns one `Move` per open initiative, plus free-range records that are not done. `staleness` is `fresh`, `slowing`, `stuck`, or null when the clock is stopped. Fourteen whole days is slowing. Thirty is stuck. Set a different pair on the initiative.
+## Data model
 
-## Store
+See [SPEC.md](SPEC.md). On disk the store is one flat list, version 1, so a free-range record can gain a `parent` later without being copied. `order` is its place among siblings and starts at 1. Ids are never renumbered. `show` prints an initiative with its steps nested; that nesting is a view, not the file.
 
-`Store` keeps one JSON file. Mutations take a POSIX `flock` for the whole read-modify-write, then replace the file atomically. A crashed process releases the lock. Several bots can share one file on a local Linux filesystem.
+Timestamps are ISO-8601 with a numeric offset. `Z` is stored as `+00:00`. A time with no zone is rejected.
 
-```python
-with store.exclusive():
-    current = store.get(item_id)
-    store.update(item_id, by="Ada", note="Counted")
-```
-
-Hold `exclusive()` when one bot's decision is a read followed by a write. Do not take it from inside a privacy hook.
-
-## Privacy
-
-Filters are not part of the model. Pass a hook. If any record in an initiative is hidden, the whole initiative is hidden, so a filter cannot leak whose move by omission.
-
-```python
-class HideExternal:
-    def visible(self, item, viewer):
-        return item.owner_type != "external"
-
-store.whose_move(viewer="Ada", hook=HideExternal())
-```
-
-## Event-log adapter
-
-`initiatives import-eventlog events.json` reads a JSON list and inserts free-range records. It opens the source read-only and does not write it back.
+`examples/eventlog.json` is a synthetic log. `initiatives import-eventlog` reads it and does not write it back.
 
 | Source status | Record |
 | --- | --- |
-| `Open` | `todo` |
-| `In progress` | `doing` |
-| `Waiting on <person>` | `waiting`, owner and `waiting_on` set to that person |
-| `Resolved` | `done` |
+| Open, new | `todo` |
+| In progress | `doing` |
+| Waiting on &lt;person&gt; | `waiting`, owner and `waiting_on` set to that person |
+| Resolved, handled, closed | `done`, with `done_on` |
+| Unverified | `todo`, `unverified` true |
 
-`date` and `time` have no zone. They are read in the offset of `changed`. Every imported row is `unverified`, with `owner_type` `user`, until someone runs `initiatives verify <id> --by <name>`. See `examples/eventlog.json`.
+A source owner written as `Ada / Quinn` keeps Ada and puts Quinn in the note. One owner per item.
 
-## Not in this framework
+## Building on Grok Bots
 
-Dependency graphs and dependency types, lag, critical path, baselines, percent complete, sub-steps, Kanban, and Gantt. Also not in V1: proposals, due dates, and a UI. Those belong to the host.
+- Chat is the input.
+- A Page is the view. This library is the file behind it.
+- Decision widgets handle edits that change the plan's shape.
+- A daily routine reads `color` and speaks up when it changes.
+- The task list holds anything too small to be an initiative. Group those records later with `group`.
 
 ## Tests
 
@@ -160,4 +135,12 @@ Dependency graphs and dependency types, lag, critical path, baselines, percent c
 python -m unittest discover -s tests -v
 ```
 
-`DESIGN.md` records the calls V1 made. `CONTRIBUTING.md` says what not to add.
+`DESIGN.md` says which choices the spec and the V1.4 review settled.
+
+## Contributing
+
+Issues and pull requests are welcome. Please keep it simple: a new feature should remove more complexity than it adds. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## License
+
+MIT.

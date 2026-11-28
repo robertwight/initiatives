@@ -13,17 +13,30 @@ from initiatives.errors import (
     ValidationError,
 )
 from initiatives.hooks import OwnerHook
-from initiatives.model import KINDS, OWNER_TYPES, STATUSES, Item, Kind, Move, OwnerType, Status
-from initiatives.query import DEFAULT_SLOWING_DAYS, DEFAULT_STUCK_DAYS, format_move, whose_moves
+from initiatives.model import (
+    DEFAULT_STALE_DAYS,
+    INITIATIVE_STATUSES,
+    KINDS,
+    OWNER_TYPES,
+    STARTED_BY,
+    STATUSES,
+    Item,
+    Kind,
+    Move,
+    OwnerType,
+    Status,
+)
+from initiatives.query import color_of, format_move, whose_moves
 from initiatives.store import Store
 
 __version__ = "1.0.0"
 
 __all__ = [
-    "DEFAULT_SLOWING_DAYS",
-    "DEFAULT_STUCK_DAYS",
+    "DEFAULT_STALE_DAYS",
+    "INITIATIVE_STATUSES",
     "KINDS",
     "OWNER_TYPES",
+    "STARTED_BY",
     "STATUSES",
     "AdapterError",
     "InitiativesError",
@@ -37,6 +50,7 @@ __all__ = [
     "Store",
     "StoreError",
     "ValidationError",
+    "color_of",
     "format_move",
     "load_eventlog",
     "whose_moves",

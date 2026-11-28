@@ -27,8 +27,9 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(outline.owner, "North")
         self.assertEqual(outline.done_on, "2026-11-02T00:00:00+00:00")
         self.assertEqual(outline.note, "Outline is in the shared folder")
-        self.assertTrue(outline.unverified)
-        self.assertIsNone(outline.initiative_id)
+        self.assertFalse(outline.unverified)
+        self.assertIsNone(outline.parent)
+        self.assertEqual(outline.since, "2026-11-01T09:00:00+00:00")
 
         draft = items["evt-draft"]
         self.assertEqual(draft.status, "doing")
@@ -46,7 +47,8 @@ class AdapterTests(unittest.TestCase):
         figures = items["evt-figures"]
         self.assertEqual(figures.status, "todo")
         self.assertEqual(figures.owner, "Quinn")
-        self.assertEqual(figures.since, "2026-11-06T10:00:00+00:00")
+        self.assertIsNone(figures.since)
+        self.assertFalse(figures.unverified)
         for item in items.values():
             self.assertEqual(item.owner_type, "user")
             self.assertEqual(item.kind, "record")
@@ -97,7 +99,7 @@ class AdapterTests(unittest.TestCase):
         with self.assertRaises(AdapterError):
             map_event(naive)
         with self.assertRaises(AdapterError):
-            map_event(dict(base, status="Closed"))
+            map_event(dict(base, status="Dropped"))
         with self.assertRaises(AdapterError):
             map_event(dict(base, status="Waiting on"))
         with TemporaryDirectory() as tmp:
@@ -116,9 +118,39 @@ class AdapterTests(unittest.TestCase):
             self.assertEqual(FIXTURE.read_bytes(), before)
             stored = {item.id: item for item in store.items()}
             self.assertEqual(stored["evt-review"].owner, "Quinn")
-            self.assertTrue(stored["evt-review"].unverified)
-            checked = store.verify("evt-review", by="Ada")
-            self.assertFalse(checked.unverified)
+            self.assertEqual(stored["evt-review"].status, "waiting")
+            self.assertFalse(stored["evt-review"].unverified)
+
+    def test_review_mappings(self):
+        base = json.loads(FIXTURE.read_text(encoding="utf-8"))[1]
+        opened = map_event(dict(base, id="evt-new", status="new", update=""))
+        self.assertEqual(opened.status, "todo")
+        self.assertFalse(opened.unverified)
+        handled = map_event(dict(base, id="evt-handled", status="handled"))
+        self.assertEqual(handled.status, "done")
+        closed = map_event(dict(base, id="evt-closed", status="Closed"))
+        self.assertEqual(closed.status, "done")
+        unverified = map_event(dict(base, id="evt-open", status="Unverified", update=""))
+        self.assertEqual(unverified.status, "todo")
+        self.assertTrue(unverified.unverified)
+        self.assertIsNone(unverified.since)
+        shared = map_event(dict(base, id="evt-shared", status="Open", owner="Ada / Quinn", update=""))
+        self.assertEqual(shared.owner, "Ada")
+        self.assertEqual(shared.note, "also Quinn")
+        display = map_event(
+            dict(
+                base,
+                id="evt-display",
+                status="Resolved",
+                resolved="Nov 2",
+                changed="2026-11-28T12:00:00+00:00",
+                update="",
+            )
+        )
+        self.assertEqual(display.done_on, "2026-11-02T00:00:00+00:00")
+        waiting = map_event(dict(base, id="evt-wait", status="Waiting on Quinn"))
+        self.assertEqual(waiting.status, "waiting")
+        self.assertNotEqual(waiting.status, "doing")
 
 
 if __name__ == "__main__":

@@ -1,8 +1,10 @@
-"""Whose move it is, and how long that clock has been running.
+"""Whose move it is, and the step color.
 
-Staleness defaults are 14 days (slowing) and 30 days (stuck). An initiative
-can set its own pair. A paused or done initiative stops every clock under it.
-``blocked`` still ages: it is a status, not a kind of staleness.
+``stale_days`` is ``[yellow, red]``. Defaults are 14 and 30, set per initiative.
+The current step ages from ``since``, whatever its status. Other doing, waiting,
+or blocked steps age from their own ``since``. Optional steps, later todo steps,
+and done steps do not. A paused step or a paused initiative stops the clock.
+``blocked`` is red immediately; it still ages toward the red threshold.
 """
 
 from __future__ import annotations
@@ -12,12 +14,9 @@ from datetime import datetime
 
 from initiatives.errors import ValidationError
 from initiatives.hooks import OwnerHook
-from initiatives.model import Item, Move
+from initiatives.model import DEFAULT_STALE_DAYS, Item, Move
 from initiatives.rules import current_step
 from initiatives.timeutil import as_timestamp, parse
-
-DEFAULT_SLOWING_DAYS = 14
-DEFAULT_STUCK_DAYS = 30
 
 
 def whose_moves(
@@ -35,9 +34,9 @@ def whose_moves(
     grouped: dict[str, list[Item]] = defaultdict(list)
     free: list[Item] = []
     for item in visible:
-        if item.kind == "record" and item.initiative_id and item.initiative_id in by_id:
-            grouped[item.initiative_id].append(item)
-        elif item.kind == "record" and item.initiative_id is None:
+        if item.kind == "record" and item.parent and item.parent in by_id:
+            grouped[item.parent].append(item)
+        elif item.kind == "record" and item.parent is None:
             free.append(item)
 
     moves: list[Move] = []
@@ -54,7 +53,7 @@ def whose_moves(
 
 
 def format_move(move: Move) -> str:
-    """One readable line. Fresh clocks stay quiet; slowing and stuck show up."""
+    """One line: whose move, then the step, the wait, and the age."""
 
     title = move.initiative_name or move.step_name or "item"
     parts = [f"{move.whose}'s move"]
@@ -72,8 +71,14 @@ def format_move(move: Move) -> str:
         parts.append("no steps yet")
     elif move.reason == "free-range":
         parts.append("free-range")
-    if move.staleness in ("slowing", "stuck") and move.age_days is not None:
-        parts.append(f"{move.staleness}, {move.age_days} days")
+    if move.age_days == 0:
+        parts.append("started today")
+    elif move.age_days == 1:
+        parts.append("1 day")
+    elif move.age_days is not None:
+        parts.append(f"{move.age_days} days")
+    if move.staleness in ("yellow", "red"):
+        parts.append(move.staleness)
     return f"{title}: " + ", ".join(parts)
 
 
@@ -98,14 +103,14 @@ def apply_visibility(
         allowed[item.id] = decision
         if not decision:
             hidden.add(item.id)
-            if item.initiative_id:
-                hidden.add(item.initiative_id)
+            if item.parent:
+                hidden.add(item.parent)
     return [
         item
         for item in items
         if allowed[item.id]
         and item.id not in hidden
-        and (item.initiative_id is None or item.initiative_id not in hidden)
+        and (item.parent is None or item.parent not in hidden)
     ]
 
 
@@ -118,47 +123,48 @@ def age_days(since: str, now: datetime) -> int:
     return int(elapsed // 86400)
 
 
+def color_of(item: Item, *, staleness: str | None = None, initiative: Item | None = None) -> str:
+    """The bar color. Done, then paused, then blocked, then yellow or red, then the owner."""
+
+    if item.status == "done":
+        return "green"
+    if (initiative is not None and initiative.status == "paused") or item.status == "paused":
+        return "paused"
+    if item.status == "blocked":
+        return "red"
+    if not item.optional and staleness == "red":
+        return "red"
+    if not item.optional and staleness == "yellow":
+        return "yellow"
+    if item.owner_type == "user":
+        return "blue"
+    if item.owner_type == "external":
+        return "dark"
+    return "gray"
+
+
 def _initiative_move(initiative: Item, steps: list[Item], now: datetime) -> Move:
     current = current_step(steps)
-    slowing, stuck = _thresholds(initiative)
+    yellow, red = _thresholds(initiative)
     if initiative.status == "paused":
+        who = current if current is not None else initiative
         return _move(
-            whose=initiative.owner,
-            owner_type=initiative.owner_type,
+            whose=who.owner,
+            owner_type=who.owner_type,
             initiative=initiative,
             step=current,
             status="paused",
             waiting_on=None,
-            since=initiative.since,
+            since=None,
             reason="paused",
             staleness=None,
             days=None,
-        )
-    if initiative.status in ("waiting", "blocked"):
-        label, days = _aging(initiative.since, slowing, stuck, now, running=True)
-        return _move(
-            whose=initiative.owner,
-            owner_type=initiative.owner_type,
-            initiative=initiative,
-            step=current,
-            status=initiative.status,
-            waiting_on=initiative.waiting_on if initiative.status == "waiting" else None,
-            since=initiative.since,
-            reason=initiative.status,
-            staleness=label,
-            days=days,
+            color="paused",
         )
 
     if current is None:
         required = [step for step in steps if not step.optional]
         reason = "confirm close" if required else "no steps yet"
-        label, days = _aging(
-            initiative.since,
-            slowing,
-            stuck,
-            now,
-            running=initiative.status in ("todo", "doing"),
-        )
         return _move(
             whose=initiative.owner,
             owner_type=initiative.owner_type,
@@ -166,14 +172,15 @@ def _initiative_move(initiative: Item, steps: list[Item], now: datetime) -> Move
             step=None,
             status=initiative.status,
             waiting_on=None,
-            since=initiative.since,
+            since=None,
             reason=reason,
-            staleness=label,
-            days=days,
+            staleness=None,
+            days=None,
+            color=color_of(initiative),
         )
 
     running = _step_clock(current, initiative, is_current=True)
-    label, days = _aging(current.since, slowing, stuck, now, running=running)
+    label, days = _aging(current.since, yellow, red, now, running=running)
     return _move(
         whose=current.owner,
         owner_type=current.owner_type,
@@ -185,12 +192,13 @@ def _initiative_move(initiative: Item, steps: list[Item], now: datetime) -> Move
         reason="current step",
         staleness=label,
         days=days,
+        color=color_of(current, staleness=label, initiative=initiative),
     )
 
 
 def _free_move(item: Item, now: datetime) -> Move:
-    running = item.status in ("doing", "waiting", "blocked")
-    label, days = _aging(item.since, DEFAULT_SLOWING_DAYS, DEFAULT_STUCK_DAYS, now, running=running)
+    running = (not item.optional) and item.status in ("doing", "waiting", "blocked")
+    label, days = _aging(item.since, DEFAULT_STALE_DAYS[0], DEFAULT_STALE_DAYS[1], now, running=running)
     return Move(
         whose=item.owner,
         owner_type=item.owner_type,
@@ -200,9 +208,10 @@ def _free_move(item: Item, now: datetime) -> Move:
         step_name=item.name,
         status=item.status,
         waiting_on=item.waiting_on if item.status == "waiting" else None,
-        since=item.since,
+        since=item.since if running else None,
         age_days=days,
         staleness=label,
+        color=color_of(item, staleness=label),
         reason="free-range",
     )
 
@@ -219,6 +228,7 @@ def _move(
     reason: str,
     staleness: str | None,
     days: int | None,
+    color: str,
 ) -> Move:
     return Move(
         whose=whose,
@@ -232,17 +242,20 @@ def _move(
         since=since,
         age_days=days,
         staleness=staleness,
+        color=color,
         reason=reason,
     )
 
 
 def _thresholds(initiative: Item) -> tuple[int, int]:
-    slowing = initiative.slowing_days if initiative.slowing_days is not None else DEFAULT_SLOWING_DAYS
-    stuck = initiative.stuck_days if initiative.stuck_days is not None else DEFAULT_STUCK_DAYS
-    return slowing, stuck
+    if initiative.stale_days is None:
+        return DEFAULT_STALE_DAYS
+    return initiative.stale_days
 
 
 def _step_clock(step: Item, initiative: Item, *, is_current: bool) -> bool:
+    if step.optional or step.status in ("paused", "done"):
+        return False
     if initiative.status in ("paused", "done"):
         return False
     if step.status in ("doing", "waiting", "blocked"):
@@ -252,8 +265,8 @@ def _step_clock(step: Item, initiative: Item, *, is_current: bool) -> bool:
 
 def _aging(
     since: str | None,
-    slowing: int,
-    stuck: int,
+    yellow: int,
+    red: int,
     now: datetime,
     *,
     running: bool,
@@ -261,8 +274,8 @@ def _aging(
     if not running or since is None:
         return None, None
     days = age_days(since, now)
-    if days >= stuck:
-        return "stuck", days
-    if days >= slowing:
-        return "slowing", days
-    return "fresh", days
+    if days >= red:
+        return "red", days
+    if days >= yellow:
+        return "yellow", days
+    return None, days

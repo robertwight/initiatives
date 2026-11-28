@@ -16,7 +16,7 @@ python -m unittest discover -s tests -v
 ## What belongs in core
 
 - The one record, the six statuses, order, one owner, one `waiting_on` phrase.
-- Whose move, and the fresh / slowing / stuck clock.
+- Whose move, and the yellow / red clock (`stale_days`, default 14 and 30).
 - The JSON store, the lock, and atomic writes.
 - Bugs in those rules.
 

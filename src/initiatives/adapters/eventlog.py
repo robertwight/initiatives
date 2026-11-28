@@ -6,17 +6,19 @@ and ``changed``.
 
 Status maps like this:
 
-- ``Open`` becomes ``todo``
+- ``Open`` and ``new`` become ``todo``
 - ``In progress`` becomes ``doing``
-- ``Waiting on <person>`` becomes ``status=waiting``, ``owner=<person>``,
-  and ``waiting_on`` set to that same plain-words person. One owner per item,
-  so the row's original owner is not kept.
-- ``Resolved`` becomes ``done``
+- ``Waiting on <person>`` becomes ``waiting``, with that person as ``owner``
+  and as ``waiting_on``. It does not become ``doing``.
+- ``Resolved``, ``handled``, and ``closed`` become ``done``, with ``done_on``
+- ``Unverified`` becomes ``todo`` with ``unverified`` set
 
-``date`` and ``time`` have no zone of their own. They are read in the offset
-carried by ``changed``. Every mapped item is ``unverified``, because this
-file does not say whether the owner is a user, a bot, or an outside party.
-The mapped owner type is ``user`` until a person checks it.
+``date`` and ``time`` have no zone of their own. On a row that is already
+doing, waiting, or done, they are stored on ``since`` in the offset of
+``changed``. The core has no separate event-time field. A row with two
+owners (``Ada / Quinn``) keeps the first as ``owner`` and the rest in ``note``.
+``owner_type`` is ``user`` until a person says otherwise. The source file is
+never rewritten.
 """
 
 from __future__ import annotations
@@ -33,9 +35,27 @@ from initiatives.timeutil import normalize, parse
 
 _KEYS = ("id", "date", "time", "event", "status", "owner", "update", "resolved", "by", "changed")
 _FIXED = {
-    "open": "todo",
-    "in progress": "doing",
-    "resolved": "done",
+    "open": ("todo", False),
+    "new": ("todo", False),
+    "in progress": ("doing", False),
+    "resolved": ("done", False),
+    "handled": ("done", False),
+    "closed": ("done", False),
+    "unverified": ("todo", True),
+}
+_MONTHS = {
+    "jan": 1,
+    "feb": 2,
+    "mar": 3,
+    "apr": 4,
+    "may": 5,
+    "jun": 6,
+    "jul": 7,
+    "aug": 8,
+    "sep": 9,
+    "oct": 10,
+    "nov": 11,
+    "dec": 12,
 }
 
 
@@ -74,23 +94,30 @@ def map_event(row: object) -> Item:
     if missing:
         raise AdapterError("missing " + ", ".join(missing))
 
-    status, person = _status(row["status"])
+    status, person, unverified = _status(row["status"])
     changed = _changed(row["changed"])
     offset = parse(changed).utcoffset()
     if offset is None:
         raise AdapterError("changed needs a timezone")
-    since = _event_instant(row["date"], row["time"], offset)
+    since = None if status == "todo" else _event_instant(row["date"], row["time"], offset)
     update = _blank(row["update"])
     resolved = _blank(row["resolved"])
     if status != "done" and resolved:
-        raise AdapterError("resolved is set only when status is Resolved")
+        raise AdapterError("resolved is set only on a resolved, handled, or closed row")
 
     done_on, extra = _resolved(resolved, changed, offset) if status == "done" else (None, None)
     if status == "done" and done_on is None:
         done_on = changed
 
-    notes = tuple(part for part in (update, extra) if part)
-    owner = person if person else _text(row["owner"], "owner")
+    primary, extras = _split_owner(row["owner"])
+    owner = person or primary
+    mentioned = list(extras)
+    if person and extras and primary != person:
+        mentioned.insert(0, primary)
+    parts = [part for part in (update, extra) if part]
+    if mentioned:
+        parts.append("also " + ", ".join(mentioned))
+    note = "; ".join(parts)
     return Item(
         id=_text(row["id"], "id"),
         kind="record",
@@ -98,13 +125,13 @@ def map_event(row: object) -> Item:
         owner=owner,
         owner_type="user",
         status=status,
-        note=update or extra or "",
+        note=note,
         by=_text(row["by"], "by"),
         changed=changed,
         done_on=done_on,
-        unverified=True,
+        unverified=unverified,
         waiting_on=person,
-        notes=notes,
+        notes=tuple(parts),
         since=since,
     )
 
@@ -126,23 +153,31 @@ def _read_only(source: Path) -> str:
             raise AdapterError(f"cannot read {source}: {exc}") from exc
 
 
-def _status(value: object) -> tuple[str, str | None]:
+def _status(value: object) -> tuple[str, str | None, bool]:
     if not isinstance(value, str):
         raise AdapterError("status must be a string")
     text = value.strip()
     mapped = _FIXED.get(text.lower())
     if mapped:
-        return mapped, None
+        return mapped[0], None, mapped[1]
     match = re.fullmatch(r"waiting on\s+(.+)", text, re.IGNORECASE)
     if match:
         person = match.group(1).strip()
         if not person or any(mark in person for mark in "\n\r"):
             raise AdapterError("Waiting on needs one plain-words person")
-        return "waiting", person
+        return "waiting", person, False
     raise AdapterError(
-        "status must be Open, In progress, Waiting on <person>, or Resolved; "
-        f"got {value!r}"
+        "status must be Open, new, In progress, Waiting on <person>, "
+        f"Resolved, handled, closed, or Unverified; got {value!r}"
     )
+
+
+def _split_owner(value: object) -> tuple[str, list[str]]:
+    text = _text(value, "owner")
+    parts = [part.strip() for part in text.split(" / ") if part.strip()]
+    if len(parts) >= 2:
+        return parts[0], parts[1:]
+    return text, []
 
 
 def _changed(value: object) -> str:
@@ -170,6 +205,9 @@ def _event_instant(date: object, time: object, offset: timedelta) -> str:
 def _resolved(value: str, changed: str, offset: timedelta) -> tuple[str | None, str | None]:
     if not value:
         return None, None
+    display = _display_date(value, changed, offset)
+    if display is not None:
+        return display, None
     if re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
         parsed = datetime.fromisoformat(f"{value}T00:00:00").replace(tzinfo=timezone(offset))
         return parsed.isoformat(), None
@@ -181,6 +219,29 @@ def _resolved(value: str, changed: str, offset: timedelta) -> tuple[str | None, 
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=timezone(offset))
     return parsed.replace(microsecond=0).isoformat(), None
+
+
+def _display_date(value: str, changed: str, offset: timedelta) -> str | None:
+    """A short display date such as ``Nov 2`` becomes an aware timestamp."""
+
+    match = re.fullmatch(r"([A-Za-z]{3})\s+(\d{1,2})", value.strip())
+    if not match:
+        return None
+    month = _MONTHS.get(match.group(1).lower())
+    if month is None:
+        return None
+    day = int(match.group(2))
+    changed_at = parse(changed)
+    try:
+        parsed = datetime(changed_at.year, month, day, tzinfo=timezone(offset))
+    except ValueError:
+        return None
+    if parsed.date() > changed_at.date():
+        try:
+            parsed = parsed.replace(year=changed_at.year - 1)
+        except ValueError:
+            return None
+    return parsed.isoformat()
 
 
 def _blank(value: object) -> str:

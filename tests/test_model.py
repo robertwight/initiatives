@@ -76,11 +76,33 @@ class ModelTests(unittest.TestCase):
         with self.assertRaises(ValidationError):
             Item.from_dict(record().to_dict() | {"changed": "Tuesday"})
 
+    def test_an_initiative_uses_the_pinned_statuses(self):
+        body = record().to_dict()
+        body.update(
+            id="guide",
+            kind="initiative",
+            done="The guide is on the site.",
+            started_by="bot",
+            request="Fill the gaps.",
+            stale_days=[14, 30],
+            status="doing",
+        )
+        initiative = Item.from_dict(body)
+        self.assertEqual(initiative.done, "The guide is on the site.")
+        self.assertEqual(initiative.stale_days, (14, 30))
+        body["status"] = "todo"
+        with self.assertRaises(ValidationError):
+            Item.from_dict(body)
+        body["status"] = "doing"
+        body["stale_days"] = [30, 14]
+        with self.assertRaises(ValidationError):
+            Item.from_dict(body)
+
     def test_record_shape_stays_flat(self):
         with self.assertRaises(ValidationError):
-            record(done_line="It shipped.")
+            record(done="It shipped.")
         with self.assertRaises(ValidationError):
-            record(initiative_id="guide")
+            record(parent="guide")
         with self.assertRaises(ValidationError):
             record(notes="not a list")
         with self.assertRaises(ValidationError):

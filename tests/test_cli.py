@@ -148,8 +148,9 @@ class CliTests(unittest.TestCase):
         self.assertEqual(code, 0, err)
         shown = json.loads(out)
         self.assertEqual(shown["owner"], "Quinn")
+        self.assertEqual(shown["status"], "waiting")
         self.assertEqual(shown["waiting_on"], "Quinn")
-        self.assertTrue(shown["unverified"])
+        self.assertFalse(shown["unverified"])
 
 
 if __name__ == "__main__":

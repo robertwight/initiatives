@@ -49,13 +49,14 @@ class Store:
         *,
         owner: str,
         owner_type: str,
-        done_line: str,
+        done: str,
         by: str,
         status: str = "doing",
         waiting_on: str | None = None,
         note: str = "",
-        slowing_days: int = 14,
-        stuck_days: int = 30,
+        started_by: str = "user",
+        request: str = "",
+        stale_days: tuple[int, int] = (14, 30),
         id: str | None = None,
         when: datetime | str | None = None,
     ) -> Item:
@@ -76,10 +77,11 @@ class Store:
                 changed=now,
                 done_on=now if status == "done" else None,
                 waiting_on=waiting_on,
-                since=None if status == "todo" else now,
-                done_line=done_line,
-                slowing_days=slowing_days,
-                stuck_days=stuck_days,
+                since=now,
+                done=done,
+                started_by=started_by,
+                request=request,
+                stale_days=stale_days,
             )
             saved = self._commit(items + [item], now)
             return _must(saved, item.id)
@@ -190,6 +192,30 @@ class Store:
             saved = self._commit(placed, now)
             return _must(saved, record_id)
 
+    def remove_step(self, record_id: str, *, by: str, when: datetime | str | None = None) -> Item:
+        """Take a step off its initiative. The record stays; there is no dropped status.
+
+        A done step stays in the plan. The last required step stays too.
+        """
+
+        now = as_timestamp(when)
+        with self._hold(True):
+            items = self._read()
+            record = _must(items, record_id)
+            if record.kind != "record" or record.parent is None:
+                raise ValidationError("remove takes a step off its initiative")
+            if record.status == "done":
+                raise ValidationError("a done step stays in the plan")
+            siblings = [item for item in items if item.parent == record.parent]
+            required = [item for item in siblings if not item.optional]
+            if not record.optional and len(required) <= 1:
+                raise ValidationError("an initiative keeps its last required step")
+            parent = record.parent
+            detached = replace(record, parent=None, order=None, by=by, changed=now)
+            items = _resequence(_swap(items, detached), parent)
+            saved = self._commit(items, now)
+            return _must(saved, record_id)
+
     def set_status(
         self,
         item_id: str,
@@ -225,8 +251,8 @@ class Store:
             items = _swap(items, updated)
             if item.kind == "initiative" and item.status == "paused" and status not in ("paused", "done"):
                 items = restart_step_clocks(items, item.id, now)
-            if updated.kind == "record" and updated.initiative_id and status == "done":
-                items = start_close_clock(items, updated.initiative_id, now)
+            if updated.kind == "record" and updated.parent and status == "done":
+                items = start_close_clock(items, updated.parent, now)
             saved = self._commit(items, now)
             return _must(saved, item_id)
 
@@ -254,7 +280,7 @@ class Store:
         with self._hold(True):
             items = self._read()
             item = _must(items, item_id)
-            updated = replace(item, notes=item.notes + (text,), by=by, changed=now)
+            updated = replace(item, notes=item.notes + (text,), note=text, by=by, changed=now)
             saved = self._commit(_swap(items, updated), now)
             return _must(saved, item_id)
 
@@ -271,9 +297,10 @@ class Store:
             "note",
             "deliverable",
             "optional",
-            "done_line",
-            "slowing_days",
-            "stuck_days",
+            "done",
+            "started_by",
+            "request",
+            "stale_days",
             "unverified",
         }
         unknown = set(fields) - allowed
@@ -461,11 +488,11 @@ def _place(
     now: str,
 ) -> list[Item]:
     record = _must(items, record_id)
-    previous = record.initiative_id
+    previous = record.parent
     siblings = [
         item
         for item in items
-        if item.kind == "record" and item.initiative_id == initiative_id and item.id != record_id
+        if item.kind == "record" and item.parent == initiative_id and item.id != record_id
     ]
     siblings.sort(key=lambda item: (item.order or 0, item.id))
     if order is None:
@@ -481,7 +508,7 @@ def _place(
         if step.id == record_id:
             placed[step.id] = replace(
                 step,
-                initiative_id=initiative_id,
+                parent=initiative_id,
                 order=position,
                 by=by,
                 changed=now,
@@ -493,11 +520,21 @@ def _place(
         left = [
             item
             for item in items
-            if item.kind == "record" and item.initiative_id == previous and item.id != record_id
+            if item.kind == "record" and item.parent == previous and item.id != record_id
         ]
         left.sort(key=lambda item: (item.order or 0, item.id))
         for position, step in enumerate(left, start=1):
             if step.order != position:
                 placed[step.id] = replace(step, order=position)
 
+    return [placed.get(item.id, item) for item in items]
+
+
+def _resequence(items: list[Item], initiative_id: str) -> list[Item]:
+    siblings = [item for item in items if item.kind == "record" and item.parent == initiative_id]
+    siblings.sort(key=lambda item: (item.order or 0, item.id))
+    placed: dict[str, Item] = {}
+    for position, step in enumerate(siblings, start=1):
+        if step.order != position:
+            placed[step.id] = replace(step, order=position)
     return [placed.get(item.id, item) for item in items]

@@ -83,13 +83,14 @@ def _parser() -> argparse.ArgumentParser:
     create.add_argument("name")
     create.add_argument("--owner", required=True)
     create.add_argument("--owner-type", required=True, choices=OWNER_TYPES)
-    create.add_argument("--done-line", required=True)
+    create.add_argument("--done-line", "--done", dest="done", required=True)
     create.add_argument("--by", required=True)
-    create.add_argument("--status", default="doing", choices=STATUSES)
+    create.add_argument("--started-by", default="user", choices=("user", "bot"))
+    create.add_argument("--request", default="")
+    create.add_argument("--status", default="doing", choices=("doing", "paused", "done"))
     create.add_argument("--on", help="waiting_on phrase, when --status is waiting")
     create.add_argument("--id")
-    create.add_argument("--slowing-days", type=int, default=14)
-    create.add_argument("--stuck-days", type=int, default=30)
+    create.add_argument("--stale-days", nargs=2, type=int, default=(14, 30), metavar=("YELLOW", "RED"))
     create.set_defaults(func=_create_initiative)
 
     step = commands.add_parser("add-step", parents=[common], help="add a todo step")
@@ -152,6 +153,11 @@ def _parser() -> argparse.ArgumentParser:
     verify.add_argument("--by", required=True)
     verify.set_defaults(func=_verify)
 
+    remove = commands.add_parser("remove", parents=[common], help="take a step off its initiative")
+    remove.add_argument("id")
+    remove.add_argument("--by", required=True)
+    remove.set_defaults(func=_remove)
+
     move = commands.add_parser("move", parents=[common], help="whose move it is")
     move.add_argument("--initiative", help="limit the list to one initiative id")
     move.set_defaults(func=_move)
@@ -178,12 +184,13 @@ def _create_initiative(args: argparse.Namespace) -> int:
         args.name,
         owner=args.owner,
         owner_type=args.owner_type,
-        done_line=args.done_line,
+        done=args.done,
         by=args.by,
         status=args.status,
         waiting_on=args.on,
-        slowing_days=args.slowing_days,
-        stuck_days=args.stuck_days,
+        started_by=args.started_by,
+        request=args.request,
+        stale_days=tuple(args.stale_days),
         id=args.id,
     )
     return _emit(args, item)
@@ -248,6 +255,11 @@ def _verify(args: argparse.Namespace) -> int:
     return _emit(args, item)
 
 
+def _remove(args: argparse.Namespace) -> int:
+    item = _store(args).remove_step(args.id, by=args.by)
+    return _emit(args, item)
+
+
 def _move(args: argparse.Namespace) -> int:
     moves = _store(args).whose_move()
     if args.initiative:
@@ -271,8 +283,8 @@ def _list(args: argparse.Namespace) -> int:
     steps: dict[str, list] = {}
     free = []
     for item in items:
-        if item.kind == "record" and item.initiative_id:
-            steps.setdefault(item.initiative_id, []).append(item)
+        if item.kind == "record" and item.parent:
+            steps.setdefault(item.parent, []).append(item)
         elif item.kind == "record":
             free.append(item)
     if not items:
@@ -297,7 +309,7 @@ def _show(args: argparse.Namespace) -> int:
     item = store.get(args.id)
     body = item.to_dict()
     if item.kind == "initiative":
-        children = [row for row in store.items() if row.initiative_id == item.id]
+        children = [row for row in store.items() if row.parent == item.id]
         children.sort(key=lambda row: row.order or 0)
         body["steps"] = [row.to_dict() for row in children]
     print(json.dumps(body, indent=2, ensure_ascii=False))

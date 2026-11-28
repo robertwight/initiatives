@@ -42,6 +42,10 @@ class Kind(str, Enum):
 STATUSES = tuple(item.value for item in Status)
 OWNER_TYPES = tuple(item.value for item in OwnerType)
 KINDS = tuple(item.value for item in Kind)
+# An initiative is doing (active), paused, or done (closed). Steps use all six.
+INITIATIVE_STATUSES = ("doing", "paused", "done")
+STARTED_BY = ("user", "bot")
+DEFAULT_STALE_DAYS = (14, 30)
 
 # Written on every record, in this order, so a store file is easy to scan.
 FIELD_NAMES = (
@@ -56,16 +60,17 @@ FIELD_NAMES = (
     "changed",
     "done_on",
     "unverified",
-    "initiative_id",
+    "parent",
     "order",
     "waiting_on",
     "notes",
     "since",
     "optional",
     "deliverable",
-    "done_line",
-    "slowing_days",
-    "stuck_days",
+    "done",
+    "started_by",
+    "request",
+    "stale_days",
 )
 
 
@@ -99,16 +104,17 @@ class Item:
     changed: str
     done_on: str | None = None
     unverified: bool = False
-    initiative_id: str | None = None
+    parent: str | None = None
     order: int | None = None
     waiting_on: str | None = None
     notes: tuple[str, ...] = ()
     since: str | None = None
     optional: bool = False
     deliverable: str | None = None
-    done_line: str | None = None
-    slowing_days: int | None = None
-    stuck_days: int | None = None
+    done: str | None = None
+    started_by: str | None = None
+    request: str = ""
+    stale_days: tuple[int, int] | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "id", _identifier(self.id))
@@ -122,16 +128,17 @@ class Item:
         object.__setattr__(self, "changed", normalize(self.changed))
         object.__setattr__(self, "done_on", _optional_time(self.done_on, "done_on"))
         object.__setattr__(self, "unverified", _flag(self.unverified, "unverified"))
-        object.__setattr__(self, "initiative_id", _optional_id(self.initiative_id))
+        object.__setattr__(self, "parent", _optional_id(self.parent))
         object.__setattr__(self, "order", _order(self.order))
         object.__setattr__(self, "waiting_on", _optional_line(self.waiting_on, "waiting_on", 160))
         object.__setattr__(self, "notes", _notes(self.notes))
         object.__setattr__(self, "since", _optional_time(self.since, "since"))
         object.__setattr__(self, "optional", _flag(self.optional, "optional"))
         object.__setattr__(self, "deliverable", _optional_line(self.deliverable, "deliverable", 200))
-        object.__setattr__(self, "done_line", _optional_line(self.done_line, "done_line", 300))
-        object.__setattr__(self, "slowing_days", _days(self.slowing_days, "slowing_days"))
-        object.__setattr__(self, "stuck_days", _days(self.stuck_days, "stuck_days"))
+        object.__setattr__(self, "done", _optional_line(self.done, "done", 300))
+        object.__setattr__(self, "started_by", _started_by(self.started_by))
+        object.__setattr__(self, "request", _request(self.request))
+        object.__setattr__(self, "stale_days", _stale_days(self.stale_days))
         _check_shape(self)
 
     @classmethod
@@ -163,7 +170,7 @@ class Item:
         body: dict[str, Any] = {}
         for name in FIELD_NAMES:
             value = getattr(self, name)
-            if name == "notes":
+            if name in ("notes", "stale_days") and value is not None:
                 value = list(value)
             body[name] = value
         return body
@@ -171,7 +178,7 @@ class Item:
 
 @dataclass(frozen=True, slots=True)
 class Move:
-    """Whose move it is, and whether that clock is fresh, slowing, or stuck."""
+    """Whose move it is, the step color, and whether the clock is yellow or red."""
 
     whose: str
     owner_type: str
@@ -184,6 +191,7 @@ class Move:
     since: str | None
     age_days: int | None
     staleness: str | None
+    color: str
     reason: str
 
     def to_dict(self) -> dict[str, Any]:
@@ -204,29 +212,34 @@ def _check_shape(item: Item) -> None:
         raise ValidationError("done_on is set only when status is done")
 
     if item.kind == Kind.RECORD:
-        if item.done_line is not None:
+        if item.done is not None:
             raise ValidationError("a record has no done line; that field is on the initiative")
-        if item.slowing_days is not None or item.stuck_days is not None:
-            raise ValidationError("staleness thresholds live on the initiative")
-        grouped = item.initiative_id is not None
+        if item.started_by is not None:
+            raise ValidationError("started_by belongs on the initiative")
+        if item.request:
+            raise ValidationError("request belongs on the initiative")
+        if item.stale_days is not None:
+            raise ValidationError("stale_days lives on the initiative")
+        grouped = item.parent is not None
         ordered = item.order is not None
         if grouped != ordered:
-            raise ValidationError("a grouped record needs both initiative_id and order")
+            raise ValidationError("a grouped record needs both parent and order")
         return
 
-    if not item.done_line:
+    if item.status not in INITIATIVE_STATUSES:
+        raise ValidationError("an initiative is doing, paused, or done")
+    if not item.done:
         raise ValidationError("an initiative needs a done line")
-    if item.initiative_id is not None or item.order is not None:
+    if item.started_by not in STARTED_BY:
+        raise ValidationError("started_by must be user or bot")
+    if item.parent is not None or item.order is not None:
         raise ValidationError("an initiative is not nested under another initiative")
     if item.optional:
         raise ValidationError("optional belongs on a step, not an initiative")
     if item.deliverable is not None:
         raise ValidationError("a deliverable belongs on a step")
-    if (item.slowing_days is None) != (item.stuck_days is None):
-        raise ValidationError("set both slowing_days and stuck_days, or neither")
-    if item.slowing_days is not None and item.stuck_days is not None:
-        if item.slowing_days < 1 or item.stuck_days <= item.slowing_days:
-            raise ValidationError("stuck_days must be greater than slowing_days")
+    if item.stale_days is None:
+        raise ValidationError("an initiative needs stale_days [yellow, red]")
 
 
 def _choice(value: object, allowed: tuple[str, ...], field: str) -> str:
@@ -308,12 +321,37 @@ def _order(value: object) -> int | None:
     return value
 
 
-def _days(value: object, field: str) -> int | None:
+def _started_by(value: object) -> str | None:
     if value is None:
         return None
-    if type(value) is not int or value < 1:
-        raise ValidationError(f"{field} must be a positive integer")
+    if isinstance(value, Enum):
+        value = value.value
+    if not isinstance(value, str) or value not in STARTED_BY:
+        raise ValidationError("started_by must be user or bot")
     return value
+
+
+def _request(value: object) -> str:
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise ValidationError("request must be plain words")
+    text = value.strip()
+    if "\n" in text or "\r" in text:
+        raise ValidationError("request must be a single line")
+    if len(text) > 300:
+        raise ValidationError("request is longer than 300 characters")
+    return text
+
+
+def _stale_days(value: object) -> tuple[int, int] | None:
+    if value is None:
+        return None
+    if isinstance(value, (list, tuple)) and len(value) == 2:
+        yellow, red = value
+        if type(yellow) is int and type(red) is int and 1 <= yellow < red:
+            return (yellow, red)
+    raise ValidationError("stale_days must be [yellow, red], with red greater than yellow")
 
 
 def _optional_time(value: object, field: str) -> str | None:

@@ -26,7 +26,7 @@ class RuleTests(unittest.TestCase):
             name="Publish the field guide",
             owner="Ada",
             owner_type="user",
-            done_line=DONE,
+            done=DONE,
             by="Ada",
             when=NOW,
         )
@@ -147,7 +147,8 @@ class RuleTests(unittest.TestCase):
             when=as_timestamp(moment - timedelta(days=14)),
         )
         move = self.store.whose_move(now=moment)[0]
-        self.assertEqual(move.staleness, "slowing")
+        self.assertEqual(move.staleness, "yellow")
+        self.assertEqual(move.color, "yellow")
         self.assertEqual(move.age_days, 14)
         fresh = self.store.create_record(
             "Collect figure sources",
@@ -158,7 +159,8 @@ class RuleTests(unittest.TestCase):
             when=as_timestamp(moment - timedelta(days=13)),
         )
         by_id = {item.step_id: item for item in self.store.whose_move(now=moment)}
-        self.assertEqual(by_id[fresh.id].staleness, "fresh")
+        self.assertIsNone(by_id[fresh.id].staleness)
+        self.assertEqual(by_id[fresh.id].color, "dark")
         stuck = self.store.create_record(
             "File the scans",
             owner="Ada",
@@ -169,20 +171,23 @@ class RuleTests(unittest.TestCase):
         )
         blocked = {item.step_id: item for item in self.store.whose_move(now=moment)}[stuck.id]
         self.assertEqual(blocked.status, "blocked")
-        self.assertEqual(blocked.staleness, "stuck")
+        self.assertEqual(blocked.color, "red")
+        self.assertEqual(blocked.staleness, "red")
         self.store.set_status(aging.id, "paused", by="Ada", when=NOW)
         paused = {item.step_id: item for item in self.store.whose_move(now=moment)}[aging.id]
         self.assertIsNone(paused.staleness)
+        self.assertEqual(paused.color, "paused")
         self.assertIsNone(paused.age_days)
 
     def test_initiative_thresholds_and_resume(self):
         moment = parse(NOW)
         old = as_timestamp(moment - timedelta(days=3))
-        guide = self.initiative(slowing_days=2, stuck_days=5, when=old)
+        guide = self.initiative(stale_days=(2, 5), when=old)
         draft = self.step(guide, "Write the draft", when=old)
         self.store.set_status(draft.id, "doing", by="Ada", when=old)
         move = self.store.whose_move(now=moment)[0]
-        self.assertEqual(move.staleness, "slowing")
+        self.assertEqual(move.staleness, "yellow")
+        self.assertEqual(move.color, "yellow")
         self.assertEqual(move.age_days, 3)
         self.store.set_status(guide.id, "paused", by="Ada", when=NOW)
         held = self.store.whose_move(now=moment)[0]
@@ -190,7 +195,8 @@ class RuleTests(unittest.TestCase):
         self.assertIsNone(held.staleness)
         self.store.set_status(guide.id, "doing", by="Ada", when=NOW)
         resumed = self.store.whose_move(now=moment)[0]
-        self.assertEqual(resumed.staleness, "fresh")
+        self.assertIsNone(resumed.staleness)
+        self.assertEqual(resumed.color, "blue")
         self.assertEqual(resumed.age_days, 0)
         self.assertEqual(self.store.get(draft.id).since, NOW)
 
@@ -199,6 +205,7 @@ class RuleTests(unittest.TestCase):
         draft = self.step(guide, "Write the draft")
         noted = self.store.add_note(draft.id, "Two witnesses, in person.", by="Ada", when=NOW)
         self.assertEqual(noted.notes, ("Two witnesses, in person.",))
+        self.assertEqual(noted.note, "Two witnesses, in person.")
         with self.assertRaises(ValidationError):
             self.store.add_note(draft.id, "line one\nline two", by="Ada", when=NOW)
 
@@ -232,6 +239,64 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(move.whose, "Quinn")
         self.assertEqual(move.step_id, item.id)
         self.assertIsNone(move.staleness)
+
+    def test_initiative_status_is_doing_paused_or_done(self):
+        with self.assertRaises(ValidationError):
+            self.initiative(status="todo")
+        with self.assertRaises(ValidationError):
+            self.initiative(status="waiting", waiting_on="a letter")
+        with self.assertRaises(ValidationError):
+            self.initiative(status="blocked")
+        paused = self.initiative(status="paused")
+        self.assertEqual(paused.status, "paused")
+        self.assertEqual(paused.started_by, "user")
+        self.assertEqual(paused.stale_days, (14, 30))
+
+    def test_optional_steps_never_go_stale(self):
+        moment = parse(NOW)
+        old = as_timestamp(moment - timedelta(days=40))
+        guide = self.initiative(when=old)
+        self.step(guide, "Write the draft", when=old)
+        extra = self.step(
+            guide,
+            "Add a colophon",
+            optional=True,
+            owner="North",
+            owner_type="bot",
+            when=old,
+        )
+        self.store.set_status(extra.id, "doing", by="North", when=old)
+        loose = self.store.create_record(
+            "Add a sketch",
+            owner="North",
+            owner_type="bot",
+            by="North",
+            status="doing",
+            optional=True,
+            when=old,
+        )
+        moves = {move.step_id: move for move in self.store.whose_move(now=moment)}
+        self.assertNotIn(extra.id, moves)
+        self.assertIsNone(moves[loose.id].staleness)
+        self.assertEqual(moves[loose.id].color, "gray")
+        current = next(move for move in self.store.whose_move(now=moment) if move.step_name == "Write the draft")
+        self.assertEqual(current.staleness, "red")
+        self.assertEqual(current.color, "red")
+
+    def test_remove_keeps_the_record_and_the_last_required_step(self):
+        guide = self.initiative()
+        only = self.step(guide, "Write the draft")
+        with self.assertRaises(ValidationError):
+            self.store.remove_step(only.id, by="Ada", when=NOW)
+        extra = self.step(guide, "Publish it")
+        removed = self.store.remove_step(extra.id, by="Ada", when=NOW)
+        self.assertIsNone(removed.parent)
+        self.assertIsNone(removed.order)
+        self.assertEqual(removed.status, "todo")
+        self.assertEqual(self.store.get(only.id).order, 1)
+        done = self.store.mark_done(only.id, by="Ada", when=NOW)
+        with self.assertRaises(ValidationError):
+            self.store.remove_step(done.id, by="Ada", when=NOW)
 
 
 if __name__ == "__main__":

@@ -29,7 +29,7 @@ class StoreTests(unittest.TestCase):
             "Publish the field guide",
             owner="Ada",
             owner_type="user",
-            done_line="The guide is on the site.",
+            done="The guide is on the site.",
             by="Ada",
             when=WHEN,
         )
@@ -73,7 +73,7 @@ class StoreTests(unittest.TestCase):
             note="",
             by="Ada",
             changed=WHEN,
-            initiative_id="missing",
+            parent="missing",
             order=1,
         )
         with self.assertRaises(ValidationError):
@@ -88,7 +88,7 @@ class StoreTests(unittest.TestCase):
                 "Publish the field guide",
                 owner="Ada",
                 owner_type="user",
-                done_line="The guide is on the site.",
+                done="The guide is on the site.",
                 by="Ada",
                 when=WHEN,
             )
@@ -111,9 +111,9 @@ class StoreTests(unittest.TestCase):
                     by="Ada",
                     changed=WHEN,
                     since=WHEN,
-                    done_line="It shipped.",
-                    slowing_days=14,
-                    stuck_days=30,
+                    done="It shipped.",
+                    started_by="user",
+                    stale_days=(14, 30),
                 )
             )
             items.append(
@@ -128,7 +128,7 @@ class StoreTests(unittest.TestCase):
                     by="Ada",
                     changed=WHEN,
                     since=WHEN,
-                    initiative_id=f"init-{number:04d}",
+                    parent=f"init-{number:04d}",
                     order=1,
                 )
             )
@@ -143,7 +143,7 @@ class StoreTests(unittest.TestCase):
                     note="",
                     by="Ada",
                     changed=WHEN,
-                    initiative_id=f"init-{number:04d}",
+                    parent=f"init-{number:04d}",
                     order=2,
                 )
             )
