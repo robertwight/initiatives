@@ -38,7 +38,11 @@ _VERSION = 1
 class Store:
     """One initiatives file. Methods return the record they just wrote."""
 
-    def __init__(self, path: str | Path) -> None:
+    def __init__(self, path: str | Path | None = None) -> None:
+        if path is None:
+            path = os.environ.get("INITIATIVES_STORE")
+            if not path:
+                raise StoreError("no store path: pass one or set INITIATIVES_STORE")
         # Resolve ~ and symlinks once, so every caller locks and replaces the
         # same real file. Replacing a symlink would split the store in two.
         self.path = Path(path).expanduser().resolve()
@@ -201,14 +205,8 @@ class Store:
             item = _must(items, record_id)
             if item.kind != "record":
                 raise ValidationError("optional belongs on a step")
-            if optional and not item.optional and item.parent is not None:
-                others = [
-                    step
-                    for step in items
-                    if step.parent == item.parent and not step.optional and step.id != item.id
-                ]
-                if not others:
-                    raise ValidationError("an initiative keeps its last required step")
+            if optional and not item.optional:
+                _check_demote(items, item)
             updated = replace(item, optional=optional, by=by, changed=now)
             saved = self._commit(_swap(items, updated), now)
             return _must(saved, record_id)
@@ -238,11 +236,7 @@ class Store:
                 raise ValidationError("an initiative cannot be grouped under another initiative")
             previous = record.parent
             if previous and previous != initiative_id and not record.optional:
-                required = [
-                    item for item in items if item.parent == previous and not item.optional
-                ]
-                if len(required) <= 1:
-                    raise ValidationError("an initiative keeps its last required step")
+                _check_demote(items, record)
             placed = _place(items, record_id, initiative_id, order, by, now)
             saved = self._commit(placed, now)
             return _must(saved, record_id)
@@ -250,7 +244,7 @@ class Store:
     def remove_step(self, record_id: str, *, by: str, when: datetime | str | None = None) -> Item:
         """Take a step off its initiative. The record stays; there is no dropped status.
 
-        A done step stays in the plan. The last required step stays too.
+        A done step stays in the plan. The last open required step stays too.
         """
 
         now = as_timestamp(when)
@@ -261,10 +255,8 @@ class Store:
                 raise ValidationError("remove takes a step off its initiative")
             if record.status == "done":
                 raise ValidationError("a done step stays in the plan")
-            siblings = [item for item in items if item.parent == record.parent]
-            required = [item for item in siblings if not item.optional]
-            if not record.optional and len(required) <= 1:
-                raise ValidationError("an initiative keeps its last required step")
+            if not record.optional:
+                _check_demote(items, record)
             parent = record.parent
             detached = replace(record, parent=None, order=None, by=by, changed=now)
             items = _resequence(_swap(items, detached), parent)
@@ -368,6 +360,8 @@ class Store:
             items = self._read()
             item = _must(items, item_id)
             changes = {key: value for key, value in fields.items() if value is not None}
+            if changes.get("optional") is True and not item.optional:
+                _check_demote(items, item)
             changes["by"] = by
             changes["changed"] = now
             updated = replace(item, **changes)
@@ -566,6 +560,29 @@ class Store:
         finally:
             if temporary.exists():
                 temporary.unlink()
+
+
+def _check_demote(items: list[Item], item: Item) -> None:
+    """The last open required step cannot be made optional. Done steps don't count.
+
+    Making the only open required step optional would let the initiative
+    close with that work still open. A done step may be demoted while some
+    other required step remains.
+    """
+
+    if item.parent is None:
+        return
+    others = [
+        step
+        for step in items
+        if step.parent == item.parent and not step.optional and step.id != item.id
+    ]
+    if item.status != "done":
+        others = [step for step in others if step.status != "done"]
+        if not others:
+            raise ValidationError("an initiative keeps its last open required step")
+    elif not others:
+        raise ValidationError("an initiative keeps its last required step")
 
 
 def _allocate(items: list[Item], name: str, explicit: str | None) -> str:
