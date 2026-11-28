@@ -1,0 +1,50 @@
+[
+  {
+    "id": "evt-outline",
+    "date": "2026-11-01",
+    "time": "09:00",
+    "event": "Outline the field guide",
+    "status": "Resolved",
+    "owner": "North",
+    "update": "Outline is in the shared folder",
+    "resolved": "2026-11-02",
+    "by": "North",
+    "changed": "2026-11-02T16:00:00+00:00"
+  },
+  {
+    "id": "evt-draft",
+    "date": "2026-11-03",
+    "time": "11:30",
+    "event": "Write the draft",
+    "status": "In progress",
+    "owner": "Ada",
+    "update": "Three sections left",
+    "resolved": "",
+    "by": "Ada",
+    "changed": "2026-11-04T08:15:00+00:00"
+  },
+  {
+    "id": "evt-review",
+    "date": "2026-11-05",
+    "time": "15:00",
+    "event": "Review the draft",
+    "status": "Waiting on Quinn",
+    "owner": "Ada",
+    "update": "Sent for a read",
+    "resolved": "",
+    "by": "Ada",
+    "changed": "2026-11-05T15:10:00-05:00"
+  },
+  {
+    "id": "evt-figures",
+    "date": "2026-11-06",
+    "time": "10:00",
+    "event": "Collect figure sources",
+    "status": "Open",
+    "owner": "Quinn",
+    "update": "",
+    "resolved": "",
+    "by": "Ada",
+    "changed": "2026-11-06T10:00:00+00:00"
+  }
+]
