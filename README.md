@@ -112,12 +112,12 @@ Timestamps are ISO-8601 with a numeric offset. `Z` is stored as `+00:00`. A time
 Dates are not stored, and **due dates come only from calendar events and routines**. `since` is when the status last changed. A record may link to a host row with `links`, and a display reads it at render time. Nothing it reads is written back.
 
 - **Calendar or routine link** (`{"source": "calendar", "ref": "sign-docs"}` or `"source": "routine"`): `--dates FILE` reads a calendar export (`.ics`, or a JSON list of `{"id", "title", "due"}`) and prints `due Dec 9`. Urgency is red if that day has arrived, yellow for the next 7 days, and a step inherits the soonest date of a later required step. A recurring ICS item is skipped; export a routine's next run as JSON. The host can also pass its own `DateProvider`.
-- **Key Events link** (`{"source": "key-events", "ref": "ke-0031"}`): `--context events.json` makes `show` print the row's date and title as **context**. It is never a deadline and never turns yellow or red.
+- **Key Events link** (`{"source": "key-events", "ref": "evt-review"}`): `--context events.json` makes `show` print the row's date and title as **context**. It is never a deadline and never turns yellow or red.
 
 ```bash
-initiatives link notary --source calendar --ref sign-docs --by Owen
-initiatives link notary --source key-events --ref ke-0031 --by Owen
-initiatives show remedial-legal --dates calendar.ics --context events.json
+initiatives link proofread --source calendar --ref sign-docs --by Ada
+initiatives link proofread --source key-events --ref evt-review --by Ada
+initiatives show publish-the-field-guide --dates calendar.ics --context events.json
 ```
 
 Set `INITIATIVES_DATES` and `INITIATIVES_CONTEXT` to avoid repeating the flags.

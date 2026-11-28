@@ -30,8 +30,8 @@ class ReviewFixTests(unittest.TestCase):
         return [m for m in self.store.whose_move(now=now) if m.initiative_id == "i"][0]
 
     def test_displaced_step_does_not_keep_a_stale_clock(self):
-        self.store.add_step("i", "X", owner="Bo", owner_type="user", by="s", id="x", order=1, when=T(2))
-        self.store.mark_done("x", by="Bo", when=T(25))
+        self.store.add_step("i", "X", owner="Ada", owner_type="user", by="s", id="x", order=1, when=T(2))
+        self.store.mark_done("x", by="Ada", when=T(25))
         move = self._move(T(25))
         self.assertEqual(move.step_id, "a")
         self.assertEqual(move.age_days, 0)
@@ -52,8 +52,8 @@ class ReviewFixTests(unittest.TestCase):
             self.store.group("a", "j", by="s")
 
     def test_same_status_keeps_the_clock_and_done_keeps_done_on(self):
-        self.store.set_status("a", "waiting", by="s", waiting_on="Rob", when=T(2))
-        self.store.set_status("a", "waiting", by="s", waiting_on="Rob", when=T(20))
+        self.store.set_status("a", "waiting", by="s", waiting_on="the photo archive", when=T(2))
+        self.store.set_status("a", "waiting", by="s", waiting_on="the photo archive", when=T(20))
         self.assertEqual(self.store.get("a").since, T(2))
         self.store.mark_done("a", by="s", when=T(21))
         self.store.mark_done("a", by="s", when=T(27))
@@ -61,12 +61,12 @@ class ReviewFixTests(unittest.TestCase):
 
     def test_unknown_fields_survive_a_rewrite(self):
         raw = json.loads(self.path.read_text())
-        raw["meta"] = {"owner": "Owen"}
+        raw["meta"] = {"owner": "Ada"}
         raw["items"][1]["future_field"] = "keep"
         self.path.write_text(json.dumps(raw))
         self.store.add_note("a", "touch", by="s")
         again = json.loads(self.path.read_text())
-        self.assertEqual(again["meta"], {"owner": "Owen"})
+        self.assertEqual(again["meta"], {"owner": "Ada"})
         self.assertEqual(again["items"][1]["future_field"], "keep")
 
     def test_a_symlinked_path_writes_the_real_file(self):

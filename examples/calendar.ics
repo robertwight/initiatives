@@ -3,7 +3,7 @@ VERSION:2.0
 PRODID:-//initiatives example//EN
 BEGIN:VEVENT
 UID:sign-docs
-SUMMARY:Sign the estate set at the Drew meeting
+SUMMARY:Approve proofs at the layout review
 DTSTART;VALUE=DATE:20261209
 END:VEVENT
 BEGIN:VEVENT

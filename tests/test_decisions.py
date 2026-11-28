@@ -1,4 +1,4 @@
-"""Tests for Rob's Nov 28 decisions: host-zone import, context-only Key Events,
+"""Tests for the Nov 28 decisions: host-zone import, context-only Key Events,
 the last open required step, argparse globals, and the store env var."""
 
 import json
@@ -104,8 +104,8 @@ class ContextOnlyTests(unittest.TestCase):
     def _store(self, tmp):
         store = Store(Path(tmp) / "s.json")
         store.create_initiative("G", owner="Ada", owner_type="user", done="x", by="a", id="g")
-        store.add_step("g", "Sign", owner="Rob", owner_type="user", by="a", id="sign")
-        store.add_step("g", "Scan", owner="Rob", owner_type="user", by="a", id="scan")
+        store.add_step("g", "Proofread chapter 3", owner="Ada", owner_type="user", by="a", id="sign")
+        store.add_step("g", "Collect figures", owner="Ada", owner_type="user", by="a", id="scan")
         store.link("scan", "key-events", "evt-outline", by="a")
         return store
 
@@ -221,7 +221,7 @@ class LastOpenRequiredTests(unittest.TestCase):
         self.assertIsNone(self.store.remove_step("b", by="a").parent)
 
     def test_cli_warns_when_the_current_waiting_step_is_demoted(self):
-        self.store.set_status("a", "waiting", by="a", waiting_on="Rob")
+        self.store.set_status("a", "waiting", by="a", waiting_on="the photo archive")
         code, out, err = run("--store", str(self.store.path), "step", "demote", "a", "--by", "a")
         self.assertEqual(code, 0, err)
         self.assertEqual(out.strip(), "a")
