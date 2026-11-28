@@ -6,72 +6,68 @@ import argparse
 import json
 import os
 import sys
+from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from initiatives import __version__
 from initiatives.adapters.eventlog import load_eventlog
-from initiatives.adapters.keyevents import KeyEventsDateProvider
-from initiatives.dates import DateNote, annotate
+from initiatives.adapters.calendar import CalendarFileProvider
+from initiatives.adapters.keyevents import KeyEventsContext
+from initiatives.dates import DateNote, LinkContext, annotate, link_context
 from initiatives.errors import InitiativesError
 from initiatives.model import OWNER_TYPES, STATUSES, Item
 from initiatives.query import format_move
+from initiatives.rules import current_step
 from initiatives.store import Store
 
 
 def main(argv: list[str] | None = None) -> int:
     raw = list(sys.argv[1:] if argv is None else argv)
-    chosen_store, chosen_json, chosen_dates, rest = _pull_globals(raw)
     parser = _parser()
-    args = parser.parse_args(rest)
-    if chosen_store is not None:
-        args.store = chosen_store
-    if chosen_json:
-        args.json = True
-    if chosen_dates is not None:
-        args.dates = chosen_dates
+    args = parser.parse_args(raw)
     function = getattr(args, "func", None)
     if function is None:
         parser.print_help()
         return 2
+    store_path = getattr(args, "store", None)
+    existed = Path(store_path).expanduser().exists() if store_path else True
     try:
-        return function(args)
+        code = function(args)
     except InitiativesError as exc:
         print(f"initiatives: {exc}", file=sys.stderr)
         return 1
+    if store_path and not existed:
+        resolved = Path(store_path).expanduser().resolve()
+        if resolved.exists():
+            print(f"initiatives: created a new store at {resolved}", file=sys.stderr)
+        else:
+            print(f"initiatives: no store at {resolved} yet", file=sys.stderr)
+    return code
 
 
-def _pull_globals(argv: list[str]) -> tuple[str | None, bool, str | None, list[str]]:
-    """Accept --store, --json, and --dates before or after the subcommand."""
-
-    store = None
-    dates = None
-    as_json = False
-    rest: list[str] = []
-    index = 0
-    while index < len(argv):
-        arg = argv[index]
-        if arg == "--json":
-            as_json = True
-            index += 1
-            continue
-        if arg == "--store" and index + 1 < len(argv):
-            store = argv[index + 1]
-            index += 2
-            continue
-        if arg.startswith("--store="):
-            store = arg.split("=", 1)[1]
-            index += 1
-            continue
-        if arg == "--dates" and index + 1 < len(argv):
-            dates = argv[index + 1]
-            index += 2
-            continue
-        if arg.startswith("--dates="):
-            dates = arg.split("=", 1)[1]
-            index += 1
-            continue
-        rest.append(arg)
-        index += 1
-    return store, as_json, dates, rest
+def _globals(parser: argparse.ArgumentParser, *, suppress: bool) -> None:
+    skip = argparse.SUPPRESS
+    parser.add_argument(
+        "--store",
+        default=skip if suppress else os.environ.get("INITIATIVES_STORE", "initiatives.json"),
+        help="store file (env INITIATIVES_STORE, default ./initiatives.json)",
+    )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        default=skip if suppress else False,
+        help="print JSON instead of text",
+    )
+    parser.add_argument(
+        "--dates",
+        default=skip if suppress else os.environ.get("INITIATIVES_DATES"),
+        help="calendar export (.ics or JSON) read at display time for due dates (env INITIATIVES_DATES); not stored",
+    )
+    parser.add_argument(
+        "--context",
+        default=skip if suppress else os.environ.get("INITIATIVES_CONTEXT"),
+        help="key-events JSON read at display time for linked rows, shown as context only (env INITIATIVES_CONTEXT)",
+    )
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -83,18 +79,12 @@ def _parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument("--version", action="version", version=f"initiatives {__version__}")
+    # Global options work before or after the subcommand. The main parser holds
+    # the real defaults; subcommands use SUPPRESS so they never overwrite a
+    # value given before the subcommand.
+    _globals(parser, suppress=False)
     common = argparse.ArgumentParser(add_help=False)
-    common.add_argument(
-        "--store",
-        default=os.environ.get("INITIATIVES_STORE", "initiatives.json"),
-        help="store file (env INITIATIVES_STORE, default ./initiatives.json)",
-    )
-    common.add_argument("--json", action="store_true", help="print JSON instead of text")
-    common.add_argument(
-        "--dates",
-        default=os.environ.get("INITIATIVES_DATES"),
-        help="key-events JSON read at display time (env INITIATIVES_DATES); dates are not stored",
-    )
+    _globals(common, suppress=True)
     commands = parser.add_subparsers(dest="command")
 
     create = commands.add_parser("create-initiative", parents=[common], help="open an initiative")
@@ -123,7 +113,7 @@ def _parser() -> argparse.ArgumentParser:
     step.add_argument("--id")
     step.set_defaults(func=_add_step)
 
-    step_cmd = commands.add_parser("step", help="insert a step, or change whether it is required")
+    step_cmd = commands.add_parser("step", parents=[common], help="insert a step, or change whether it is required")
     step_commands = step_cmd.add_subparsers(dest="step_command")
     step_add = step_commands.add_parser("add", parents=[common], help="insert a step at a position")
     step_add.add_argument("initiative")
@@ -226,6 +216,10 @@ def _parser() -> argparse.ArgumentParser:
         help="read an event log into free-range records; does not write the source",
     )
     imported.add_argument("path")
+    imported.add_argument(
+        "--zone",
+        help="IANA zone for times with no zone (default: this computer's local zone)",
+    )
     imported.set_defaults(func=_import)
     return parser
 
@@ -285,8 +279,30 @@ def _promote(args: argparse.Namespace) -> int:
 
 
 def _demote(args: argparse.Namespace) -> int:
-    item = _store(args).demote(args.id, by=args.by)
+    store = _store(args)
+    with store.exclusive():
+        before = _current_of(store.items(), store.get(args.id).parent)
+        item = store.demote(args.id, by=args.by)
+        after = _current_of(store.items(), item.parent)
+    if before is not None and before.id == item.id:
+        message = (
+            f"warning: {item.name!r} was the current step ({before.status}, {before.owner}'s move)"
+        )
+        if before.waiting_on:
+            message += f", waiting on {before.waiting_on}"
+        if after is not None:
+            message += f". The move now goes to {after.name!r} ({after.owner})."
+        else:
+            message += ". Nothing is left to do; the initiative is ready to confirm close."
+        message += " Promote it again to undo."
+        print(message, file=sys.stderr)
     return _emit(args, item)
+
+
+def _current_of(items: list[Item], parent: str | None) -> Item | None:
+    if parent is None:
+        return None
+    return current_step([row for row in items if row.parent == parent])
 
 
 def _add_record(args: argparse.Namespace) -> int:
@@ -348,12 +364,15 @@ def _move(args: argparse.Namespace) -> int:
     moves = store.whose_move()
     if args.initiative:
         moves = [move for move in moves if move.initiative_id == args.initiative]
-    notes = _date_notes(args, store.items())
+    snapshot = store.items()
+    notes = _date_notes(args, snapshot)
+    context = _context_notes(args, snapshot)
     if args.json:
         payload = []
         for move in moves:
             body = move.to_dict()
             _attach_display(body, notes.get(move.step_id or ""))
+            _attach_context(body, context.get(move.step_id or ""))
             payload.append(body)
         print(json.dumps(payload, indent=2, ensure_ascii=False))
     elif not moves:
@@ -367,11 +386,13 @@ def _move(args: argparse.Namespace) -> int:
 def _list(args: argparse.Namespace) -> int:
     items = _store(args).items()
     notes = _date_notes(args, items)
+    context = _context_notes(args, items)
     if args.json:
         payload = []
         for item in items:
             body = item.to_dict()
             _attach_display(body, notes.get(item.id))
+            _attach_context(body, context.get(item.id))
             payload.append(body)
         print(json.dumps(payload, indent=2, ensure_ascii=False))
         return 0
@@ -418,8 +439,10 @@ def _show(args: argparse.Namespace) -> int:
     if item is None:
         item = store.get(args.id)
     notes = _date_notes(args, items)
+    context = _context_notes(args, items)
     body = item.to_dict()
     _attach_display(body, notes.get(item.id))
+    _attach_context(body, context.get(item.id))
     if item.kind == "initiative":
         children = [row for row in items if row.parent == item.id]
         children.sort(key=lambda row: row.order or 0)
@@ -427,13 +450,14 @@ def _show(args: argparse.Namespace) -> int:
         for row in children:
             step = row.to_dict()
             _attach_display(step, notes.get(row.id))
+            _attach_context(step, context.get(row.id))
             body["steps"].append(step)
     print(json.dumps(body, indent=2, ensure_ascii=False))
     return 0
 
 
 def _import(args: argparse.Namespace) -> int:
-    items = load_eventlog(args.path)
+    items = load_eventlog(args.path, _zone(args.zone))
     _store(args).insert_many(items)
     if args.json:
         print(json.dumps([item.to_dict() for item in items], indent=2, ensure_ascii=False))
@@ -441,6 +465,15 @@ def _import(args: argparse.Namespace) -> int:
         for item in items:
             print(item.id)
     return 0
+
+
+def _zone(name: str | None):
+    if not name:
+        return None
+    try:
+        return ZoneInfo(name)
+    except (ZoneInfoNotFoundError, ValueError) as exc:
+        raise InitiativesError(f"unknown time zone {name!r}") from exc
 
 
 def _store(args: argparse.Namespace) -> Store:
@@ -451,7 +484,19 @@ def _date_notes(args: argparse.Namespace, items: list[Item]) -> dict[str, DateNo
     path = getattr(args, "dates", None)
     if not path:
         return {}
-    return annotate(items, KeyEventsDateProvider(path))
+    return annotate(items, CalendarFileProvider(path))
+
+
+def _context_notes(args: argparse.Namespace, items: list[Item]) -> dict[str, list[LinkContext]]:
+    path = getattr(args, "context", None)
+    if not path:
+        return {}
+    return link_context(items, KeyEventsContext(path))
+
+
+def _attach_context(body: dict, entries: list[LinkContext] | None) -> None:
+    if entries:
+        body["context"] = [entry.to_dict() for entry in entries]
 
 
 def _attach_display(body: dict, note: DateNote | None) -> None:

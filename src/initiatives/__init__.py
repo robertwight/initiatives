@@ -5,8 +5,17 @@ and a done line. Nothing here is a Gantt chart.
 """
 
 from initiatives.adapters.eventlog import load_eventlog
-from initiatives.adapters.keyevents import KeyEventsDateProvider
-from initiatives.dates import DateNote, DateProvider, LinkedDate, annotate
+from initiatives.adapters.calendar import CalendarFileProvider
+from initiatives.adapters.keyevents import KeyEventsContext
+from initiatives.dates import (
+    ContextProvider,
+    DateNote,
+    DateProvider,
+    LinkContext,
+    LinkedDate,
+    annotate,
+    link_context,
+)
 from initiatives.errors import (
     AdapterError,
     InitiativesError,
@@ -43,12 +52,15 @@ __all__ = [
     "STATUSES",
     "AdapterError",
     "InitiativesError",
+    "CalendarFileProvider",
+    "ContextProvider",
     "DateNote",
     "DateProvider",
     "Item",
-    "KeyEventsDateProvider",
+    "KeyEventsContext",
     "Kind",
     "Link",
+    "LinkContext",
     "LinkedDate",
     "Move",
     "NotFoundError",
@@ -61,6 +73,7 @@ __all__ = [
     "annotate",
     "color_of",
     "format_move",
+    "link_context",
     "load_eventlog",
     "whose_moves",
     "__version__",

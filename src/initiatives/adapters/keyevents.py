@@ -1,47 +1,57 @@
-"""Read dates from a key-events JSON file at display time.
+"""Show linked Key Events rows as context. They are not deadlines.
 
-The file is opened read-only. Dates stay in that file. The initiatives store
-keeps only ``{"source": "key-events", "ref": "<id>"}``.
+The file is opened read-only. The initiatives store keeps only
+``{"source": "key-events", "ref": "<id>"}``. This reader returns the row's
+``date`` and ``event`` as plain text for ``show``. It never returns a due date,
+so nothing linked to a Key Events row turns yellow or red. Due dates come only
+from calendar events and routines (see :mod:`initiatives.adapters.calendar`).
 """
 
 from __future__ import annotations
 
 import json
 import os
-import re
-from datetime import datetime
 from pathlib import Path
 
-from initiatives.dates import LinkedDate
+from initiatives.dates import LinkContext
 from initiatives.errors import AdapterError
 from initiatives.model import Item
 
-_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
-_MONTH_NUMBER = {name.lower(): index for index, name in enumerate(_MONTHS, start=1)}
+SOURCE = "key-events"
 
 
-class KeyEventsDateProvider:
-    """Example provider. It reads the ``date`` column and returns a label."""
+class KeyEventsContext:
+    """Context provider for a key-events JSON list."""
 
     def __init__(self, path: str | Path) -> None:
         self.path = Path(path)
         self._rows = _read_index(self.path)
 
-    def linked_date(self, item: Item, now: datetime) -> LinkedDate | None:
+    def context(self, item: Item) -> list[LinkContext]:
+        found: list[LinkContext] = []
         for link in item.links:
-            if link.source != "key-events":
+            if link.source != SOURCE:
                 continue
             row = self._rows.get(link.ref)
             if row is None:
-                return None
-            raw = row.get("date")
-            if not isinstance(raw, str) or not raw.strip():
-                return None
-            when = _calendar_day(raw.strip(), now)
-            if when is None:
-                return None
-            return LinkedDate(label=_due_label(when), when=when)
-        return None
+                found.append(LinkContext(SOURCE, link.ref, None, None))
+                continue
+            found.append(
+                LinkContext(
+                    source=SOURCE,
+                    ref=link.ref,
+                    date=_text(row.get("date")),
+                    title=_text(row.get("event")),
+                    status=_text(row.get("status")),
+                )
+            )
+        return found
+
+
+def _text(value: object) -> str | None:
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    return None
 
 
 def _read_index(path: Path) -> dict[str, dict]:
@@ -66,37 +76,3 @@ def _read_index(path: Path) -> dict[str, dict]:
         if isinstance(row, dict) and isinstance(row.get("id"), str):
             index[row["id"]] = row
     return index
-
-
-def _calendar_day(value: str, now: datetime) -> datetime | None:
-    zoned = now.tzinfo
-    match = re.fullmatch(r"(\d{4})-(\d{2})-(\d{2})", value)
-    if match:
-        year, month, day = (int(part) for part in match.groups())
-    else:
-        short = re.fullmatch(r"([A-Za-z]{3})\s+(\d{1,2})", value)
-        if not short:
-            return None
-        month = _MONTH_NUMBER.get(short.group(1).lower())
-        if month is None:
-            return None
-        year = now.year
-        day = int(short.group(2))
-    try:
-        when = datetime(year, month, day, tzinfo=zoned)
-    except ValueError:
-        return None
-    if not match:
-        # "Jan 3" read in late December means next January, not last.
-        for shift in (-1, 1):
-            try:
-                other = when.replace(year=year + shift)
-            except ValueError:
-                continue
-            if abs((other - now).days) < abs((when - now).days):
-                when = other
-    return when
-
-
-def _due_label(when: datetime) -> str:
-    return f"due {_MONTHS[when.month - 1]} {when.day}"
