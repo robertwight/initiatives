@@ -9,7 +9,7 @@ description = "A tiny project-tracking model for assistant bots."
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
-authors = [{ name = "The Initiatives Contributors" }]
+authors = [{ name = "Rob Wight" }]
 keywords = ["initiatives", "bots", "project-tracking"]
 classifiers = [
     "Development Status :: 4 - Beta",
@@ -23,6 +23,11 @@ classifiers = [
     "Topic :: Software Development",
 ]
 dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/robertwight/initiatives"
+Repository = "https://github.com/robertwight/initiatives"
+Issues = "https://github.com/robertwight/initiatives/issues"
 
 [project.scripts]
 initiatives = "initiatives.cli:main"

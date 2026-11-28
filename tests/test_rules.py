@@ -203,9 +203,9 @@ class RuleTests(unittest.TestCase):
     def test_notes_are_sentences_not_steps(self):
         guide = self.initiative()
         draft = self.step(guide, "Write the draft")
-        noted = self.store.add_note(draft.id, "Two witnesses, in person.", by="Ada", when=NOW)
-        self.assertEqual(noted.notes, ("Two witnesses, in person.",))
-        self.assertEqual(noted.note, "Two witnesses, in person.")
+        noted = self.store.add_note(draft.id, "Two sections still to draft.", by="Ada", when=NOW)
+        self.assertEqual(noted.notes, ("Two sections still to draft.",))
+        self.assertEqual(noted.note, "Two sections still to draft.")
         with self.assertRaises(ValidationError):
             self.store.add_note(draft.id, "line one\nline two", by="Ada", when=NOW)
 

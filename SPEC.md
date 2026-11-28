@@ -16,7 +16,7 @@ Most work is a task. Big project tools fall into a trap: everything becomes a pr
 
 If any one fails, keep it a task.
 
-**Grow by conversation; don't plan up front.** One ask starts a task ("review our estate documents"). The bot's answer creates the next move, often the user's ("find these documents"). Each answer adds a step, and the done line often becomes clear after a few rounds. When a task turns into a back-and-forth with more than one owner, the bot asks: "This is turning into a project. Want me to track it?" After that, it adds the next step as the work reveals it.
+**Grow by conversation; don't plan up front.** One ask starts a task ("write a short field guide"). The bot's answer creates the next move, often the user's ("list the chapters"). Each answer adds a step, and the done line often becomes clear after a few rounds. When a task turns into a back-and-forth with more than one owner, the bot asks: "This is turning into a project. Want me to track it?" After that, it adds the next step as the work reveals it.
 
 ## Core rule 2: compress, then compress again
 - **About 3 to 5 broad steps.** Each step name is a short verb plus a noun: "Create docs", "Sign docs", "Scan docs", "Confirm set".
@@ -25,8 +25,8 @@ If any one fails, keep it a task.
 - **Propose merges.** When a plan grows past 5 steps, the lead bot proposes merging steps (as a decision card).
 
 Example of compression, before and after:
-- Before (9 steps): deliver the signing pack, book a notary, book witnesses, sign, send scans, file scans, scan old records, schedule the adviser review, adviser decides.
-- After (4 steps): **Create docs → Sign docs → Scan docs → Confirm set.** The notary, witnesses, filing and review are notes inside the steps.
+- Before (9 steps): pick a title, list the chapters, outline chapter 1, outline chapter 2, write the draft, find figures, ask for a review, apply the notes, publish the guide.
+- After (4 steps): **Outline the guide → Write the draft → Review the draft → Publish the guide.** Chapter lists, figures, and review notes live inside the steps.
 
 ## Core rule 3: write like the bot already does
 The framework rides on the assistant's existing concise style. It adds no new writing rules, so it needs no extra training.
@@ -98,35 +98,35 @@ Everything is the same record. Inspired by a team event log that already tracked
 Every object below is a base item (see "One record"); only the extra fields are new.
 ```json
 {
-  "id": "home-paperwork",
-  "name": "Home paperwork",
-  "owner": "lead-bot-name", "owner_type": "bot",
+  "id": "publish-the-field-guide",
+  "name": "Publish the field guide",
+  "owner": "North", "owner_type": "bot",
   "status": "doing",                    // doing = active; paused; done = closed
-  "note": "Signing booked for next week",
-  "by": "lead-bot-name", "changed": "2026-11-26T14:20:00-05:00",
+  "note": "Review booked for next week",
+  "by": "North", "changed": "2026-11-26T14:20:00-05:00",
   "done_on": null,
 
-  "done": "Every gap is filled with a signed, filed document",   // initiative extra
+  "done": "The guide is on the site and a colleague can follow it without asking",   // initiative extra
   "started_by": "user",                 // user | bot (bot = an approved proposal)
-  "request": "Find the gaps in our paperwork and fill them with documents we can sign",
+  "request": "Write a short field guide a colleague can follow without asking",
   "stale_days": [14, 30],               // yellow, red; defaults shown, set per initiative
   "steps": [
     {
-      "id": "sign", "name": "Sign docs",
-      "owner": "the user's name", "owner_type": "user",
-      "status": "waiting", "note": "Notary confirmed; witnesses pending",
-      "by": "the user's name", "changed": "2026-11-23T09:10:00-05:00",
+      "id": "review", "name": "Review the draft",
+      "owner": "Ada", "owner_type": "user",
+      "status": "waiting", "note": "Draft sent; figures still open",
+      "by": "Ada", "changed": "2026-11-23T09:10:00-05:00",
 
-      "deliverable": "signed set",      // step extras; optional; done = this exists
-      "waiting_on": "the notary's reply",  // optional; one wait only, plain words
+      "deliverable": "Field guide",      // step extras; optional; done = this exists
+      "waiting_on": "the reviewer's reply",  // optional; one wait only, plain words
       "since": "2026-11-23T09:10:00-05:00",  // when it became current, or its status last changed
-      "links": [ {"source": "calendar", "ref": "sign-docs"} ],  // pointer only; no date stored
+      "links": [ {"source": "calendar", "ref": "review-draft"} ],  // pointer only; no date stored
       "optional": false,
-      "notes": ["Book a notary and 2 witnesses", "Both signers attend"]
+      "notes": ["Send one PDF", "Ask for comments in the margin"]
     }
   ],
-  "pending": [ { "by": "lead bot", "op": "insert", "after": "sign", "options": ["...", "...", "..."], "route": "chat" } ],
-  "log": [ { "date": "2026-11-26", "by": "lead bot", "auto": true, "change": "renamed step [sign] ..." } ]
+  "pending": [ { "by": "North", "op": "insert", "after": "review", "options": ["...", "...", "..."], "route": "chat" } ],
+  "log": [ { "date": "2026-11-26", "by": "North", "auto": true, "change": "renamed step [review] ..." } ]
 }
 ```
 Rules:
@@ -164,7 +164,7 @@ Precedence: done, then paused, then blocked, then red or yellow, then the owner 
 
 ## The card (first impression)
 Shown at once:
-1. **Whose move**, in one bold line. Examples: "Your move: Sign docs · 3 days". "The HOA's move: Decide the landscape plan · waiting on letter · 17 days". "started today" replaces "0 days".
+1. **Whose move**, in one bold line. Examples: "Your move: Write the draft · 3 days". "Quinn's move: Collect figure sources · waiting on the photo archive · 17 days". "started today" replaces "0 days".
 2. **The bar**: tap a segment to focus it and open its edit card right under the bar.
 3. One quiet line: "1 of 8 done · Details ⌄".
 
@@ -215,7 +215,7 @@ Keep the note to a few words, like a project-tool outcome note.
 
 ## The copyable change line
 A Page can't save, so every change made on the Page becomes one line to paste into chat with the lead bot. Each line names the initiative id, the step id, who made the change, and the date:
-`Lead bot, initiative home-paperwork, step [sign] "Sign docs" marked done by Jordan, 2026-11-26.`
+`North, initiative publish-the-field-guide, step [review] "Review the draft" marked done by Ada, 2026-11-26.`
 
 ## Not in this framework
 Project tools drift toward managing minutiae. These are out on purpose:

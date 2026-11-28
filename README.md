@@ -4,7 +4,7 @@ A one-bar project framework for AI assistants. It distills Gantt charts and Kanb
 
 > Every initiative is a goal, a done line, and one bar of owned steps. The bar tells you whose move it is.
 
-This repository is the V1 library: plain Python, JSON on disk, no runtime dependencies. Free to use, fork, and adapt (MIT). The full model is in [SPEC.md](SPEC.md).
+This repository is the V1 library: plain Python, JSON on disk, no runtime dependencies. Free to use, fork, and adapt under the [MIT License](LICENSE) (copyright 2026 Rob Wight). Source: <https://github.com/robertwight/initiatives>. The full model is in [SPEC.md](SPEC.md).
 
 ## Five core rules
 
@@ -154,4 +154,5 @@ Issues and pull requests are welcome. Please keep it simple: a new feature shoul
 
 ## License
 
-MIT.
+[MIT](LICENSE). Copyright 2026 Rob Wight.
+<https://github.com/robertwight/initiatives>
