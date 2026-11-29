@@ -1,9 +1,14 @@
-"""Display dates. Nothing here is written back to the store.
+"""Display dates and link context. Nothing here is written back to the store.
 
-A host owns the calendar. A record may point at that calendar with ``links``.
-At render time a :class:`DateProvider` reads the date, and urgency is computed
-from those reads. A step with no date of its own inherits the soonest date of
-a later required step, because that later step is waiting on it.
+A host owns the calendar. A record may point at it with ``links``.
+
+* **Due dates** come only from calendar events and routines. At render time a
+  :class:`DateProvider` reads the date, and urgency is computed from those
+  reads. A step with no date of its own inherits the soonest date of a later
+  required step, because that later step is waiting on it.
+* **Context** comes from every other linked source, such as a Key Events log.
+  A :class:`ContextProvider` shows the linked row's date and title. It is
+  never a deadline and never turns anything yellow or red.
 """
 
 from __future__ import annotations
@@ -11,6 +16,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
+
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
 from initiatives.model import Item
 from initiatives.timeutil import as_timestamp, parse
@@ -36,9 +43,62 @@ class DateNote:
     inherited: bool
 
 
-class DateProvider(Protocol):
-    """Read-only. Implementations must not write the initiatives store."""
+@dataclass(frozen=True, slots=True)
+class LinkContext:
+    """What a linked host row says, shown as context. Not a due date."""
 
+    source: str
+    ref: str
+    date: str | None
+    title: str | None
+    status: str | None = None
+
+    def to_dict(self) -> dict[str, str | None]:
+        return {
+            "source": self.source,
+            "ref": self.ref,
+            "date": self.date,
+            "title": self.title,
+            "status": self.status,
+        }
+
+
+class ContextProvider(Protocol):
+    """Read-only. Shows what linked host rows say. Never supplies urgency."""
+
+    def context(self, item: Item) -> list[LinkContext]:
+        """Return one entry per link this provider recognizes."""
+
+
+def due_label(when: datetime, *, with_time: bool = False) -> str:
+    """``due Dec 9``, or ``due Dec 9, 2:00 PM`` for a timed event."""
+
+    label = f"due {_MONTHS[when.month - 1]} {when.day}"
+    if with_time:
+        clock = when.strftime("%I:%M %p").lstrip("0")
+        label += f", {clock}"
+    return label
+
+
+def link_context(items: list[Item], provider: ContextProvider) -> dict[str, list[LinkContext]]:
+    """Context for each item that has a recognized link. Not stored."""
+
+    found: dict[str, list[LinkContext]] = {}
+    for item in items:
+        if not item.links:
+            continue
+        entries = provider.context(item)
+        if entries:
+            found[item.id] = entries
+    return found
+
+
+class DateProvider(Protocol):
+    """Read-only. Implementations must not write the initiatives store.
+
+    Return a date only for a calendar event or a routine. A log row is context,
+    not a deadline.
+    """
     def linked_date(self, item: Item, now: datetime) -> LinkedDate | None:
         """Return the host date for this item, or None."""
 

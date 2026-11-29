@@ -132,8 +132,9 @@ Every object below is a base item (see "One record"); only the extra fields are 
 Rules:
 - The order of `steps[]` is the plan. The only other dependency is a step's single `waiting_on` line.
 - **Ids are stable.** Numbers ("step 3") are for display only. Every log line and change line names the step by id.
+- **The last open required step cannot be demoted** (done steps don't count), so an initiative cannot be made closable while work is still open. Demoting the current step hands the move to the next owner; the CLI warns.
 - **Whose move** is the first step that is not done and not optional (the current step). If there isn't one, the initiative is ready to close.
-- **Dates are not stored.** The host calendar owns dates. A record may hold `links` (`source` and `ref` only). A display asks the host for the date at render time. `since` is when the status last changed, not a due date. Stored timestamps are ISO-8601 with an offset; "now" and the local zone come from the host.
+- **Dates are not stored.** The host calendar owns dates, and **due dates come only from calendar events and routines**. A record may hold `links` (`source` and `ref` only). A display asks the host for a calendar or routine link's date at render time. A link to a Key Events row (or any other log) is **context**: the display shows that row's date and title, never a deadline and never urgency. `since` is when the status last changed, not a due date. Stored timestamps are ISO-8601 with an offset; "now" and the local zone come from the host. An importer reading a zone-less host time (such as `2026-11-26 02:08 PM`) assigns the host's local zone, or an explicit override, before storing.
 - **`pending` and `log`** in the picture above are host concerns (proposals and the change list). A library store does not keep them.
 - **Closing** sets the initiative to done, with `done_on`; its `note` is the one-line outcome.
 - **Dropped steps:** removing a step takes it out of `steps[]` and keeps it in `log`. There is no "dropped" status.

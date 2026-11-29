@@ -41,6 +41,50 @@ def normalize(value: str) -> str:
     return _format(_parse(value))
 
 
+def localize(value: str, zone: tzinfo | None = None) -> str:
+    """Normalize a timestamp that may have no zone, as a host log writes it.
+
+    A value with an offset (or ``Z``) keeps its offset. A zone-less value is
+    read in ``zone`` when given, otherwise in the host's local zone, the one
+    ``datetime.now().astimezone()`` reports. Accepted zone-less forms are
+    ISO-8601 (``2026-11-26T14:08:00``, ``2026-11-26 14:08``) and a 12-hour
+    clock (``2026-11-26 02:08 PM``). Stored timestamps are always aware.
+    """
+
+    if not isinstance(value, str):
+        raise ValidationError("timestamp must be a string")
+    text = value.strip()
+    parsed = _naive_or_aware(text)
+    if parsed is None:
+        raise ValidationError(f"not a timestamp: {value}")
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        parsed = parsed.replace(tzinfo=zone) if zone is not None else parsed.astimezone()
+    return _format(parsed)
+
+
+_CLOCK_FORMATS = (
+    "%Y-%m-%d %I:%M %p",
+    "%Y-%m-%d %I:%M:%S %p",
+    "%Y-%m-%d %H:%M",
+    "%Y-%m-%d %H:%M:%S",
+)
+
+
+def _naive_or_aware(text: str) -> datetime | None:
+    iso = text[:-1] + "+00:00" if text.endswith("Z") else text
+    try:
+        return datetime.fromisoformat(iso)
+    except ValueError:
+        pass
+    squeezed = " ".join(text.split())
+    for pattern in _CLOCK_FORMATS:
+        try:
+            return datetime.strptime(squeezed.upper(), pattern)
+        except ValueError:
+            continue
+    return None
+
+
 def parse(value: str) -> datetime:
     """Parse an aware ISO-8601 string."""
 

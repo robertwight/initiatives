@@ -220,12 +220,13 @@ class CliTests(unittest.TestCase):
         self.assertIn("Quinn's move", out)
         code, out, err = self.run_cli("import-eventlog", str(FIXTURE))
         self.assertEqual(code, 0, err)
-        code, out, err = self.run_cli("--dates", str(FIXTURE), "show", "evt-outline")
+        code, out, err = self.run_cli("--context", str(FIXTURE), "show", "evt-outline")
         self.assertEqual(code, 0, err)
         shown = json.loads(out)
-        self.assertEqual(shown["display"]["label"], "due Nov 1")
-        self.assertNotIn("2026-11-01", json.dumps({key: shown[key] for key in shown if key != "display"}))
-
+        self.assertEqual(shown["context"][0]["date"], "2026-11-01")
+        self.assertEqual(shown["context"][0]["title"], "Outline the field guide")
+        self.assertNotIn("display", shown)
+        self.assertNotIn("2026-11-01", json.dumps({key: shown[key] for key in shown if key != "context"}))
 
 if __name__ == "__main__":
     unittest.main()

@@ -66,6 +66,8 @@ def validate_collection(items: list[Item]) -> None:
         if orders != expected:
             raise ValidationError(f"steps of {initiative_id!r} must be ordered 1..{len(steps)}")
         assert_step_order(steps)
+        if all(step.optional for step in steps):
+            raise ValidationError(f"{initiative_id!r} needs at least one required step")
 
     for item in items:
         if item.kind != "initiative" or item.status != "done":
@@ -92,9 +94,15 @@ def fill_current_since(items: list[Item], now: str) -> list[Item]:
     for initiative_id, parent in parents.items():
         if parent.status in ("paused", "done"):
             continue
-        current = current_step(grouped.get(initiative_id, []))
+        steps = grouped.get(initiative_id, [])
+        current = current_step(steps)
         if current is not None and current.status == "todo" and current.since is None:
             updates[current.id] = _replace(current, since=now)
+        # A todo step that is not current has no running clock. Clear a stamp
+        # left from a moment it was current, so it does not start out stale.
+        for step in steps:
+            if step is not current and step.status == "todo" and step.since is not None:
+                updates[step.id] = _replace(step, since=None)
     if not updates:
         return items
     return [updates.get(item.id, item) for item in items]
