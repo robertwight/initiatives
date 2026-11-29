@@ -166,6 +166,7 @@ def _parser() -> argparse.ArgumentParser:
     done.add_argument("id")
     done.add_argument("--by", required=True)
     done.add_argument("--note")
+    done.add_argument("--confirmed-by", help="who confirmed the close; required to close an initiative")
     done.set_defaults(func=_done)
 
     status = commands.add_parser("status", parents=[common], help="set a status")
@@ -173,6 +174,7 @@ def _parser() -> argparse.ArgumentParser:
     status.add_argument("status", choices=STATUSES)
     status.add_argument("--by", required=True)
     status.add_argument("--on", help="waiting_on phrase, when status is waiting")
+    status.add_argument("--confirmed-by", help="who confirmed the close; required to close an initiative")
     status.set_defaults(func=_status)
 
     note = commands.add_parser("note", parents=[common], help="append a note")
@@ -206,7 +208,7 @@ def _parser() -> argparse.ArgumentParser:
     listing = commands.add_parser("list", parents=[common], help="list the store")
     listing.set_defaults(func=_list)
 
-    show = commands.add_parser("show", parents=[common], help="print one item")
+    show = commands.add_parser("show", parents=[common], help="print one item (text; --json for the record)")
     show.add_argument("id")
     show.set_defaults(func=_show)
 
@@ -219,6 +221,17 @@ def _parser() -> argparse.ArgumentParser:
     imported.add_argument(
         "--zone",
         help="IANA zone for times with no zone (default: this computer's local zone)",
+    )
+    imported.add_argument(
+        "--bot",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help="an owner that is a bot; repeat for each (also env INITIATIVES_BOTS, comma-separated)",
+    )
+    imported.add_argument(
+        "--bots-file",
+        help="file listing bot owners, one per line or a JSON list of names",
     )
     imported.set_defaults(func=_import)
     return parser
@@ -330,13 +343,43 @@ def _waiting(args: argparse.Namespace) -> int:
 
 
 def _done(args: argparse.Namespace) -> int:
-    item = _store(args).mark_done(args.id, by=args.by, note=args.note)
+    store = _store(args)
+    with store.exclusive():
+        note = _confirm_close(store, args, "done")
+        item = store.mark_done(args.id, by=args.by, note=_join(args.note, note))
     return _emit(args, item)
 
 
 def _status(args: argparse.Namespace) -> int:
-    item = _store(args).set_status(args.id, args.status, by=args.by, waiting_on=args.on)
+    store = _store(args)
+    with store.exclusive():
+        note = _confirm_close(store, args, args.status)
+        if note is not None:
+            note = _join(store.get(args.id).note, note)
+        item = store.set_status(args.id, args.status, by=args.by, waiting_on=args.on, note=note)
     return _emit(args, item)
+
+
+def _confirm_close(store: Store, args: argparse.Namespace, status: str) -> str | None:
+    """Closing an initiative needs a named confirmation. Steps do not."""
+
+    if status != "done":
+        return None
+    item = store.get(args.id)
+    if item.kind != "initiative" or item.status == "done":
+        return None
+    who = (getattr(args, "confirmed_by", None) or "").strip()
+    if not who:
+        raise InitiativesError(
+            f"not closed: {item.id!r} is an initiative. Closing needs the user's OK. "
+            "Ask first, then run again with --confirmed-by <name of who confirmed>."
+        )
+    return f"close confirmed by {who}"
+
+
+def _join(first: str | None, second: str | None) -> str | None:
+    parts = [part for part in (first, second) if part]
+    return "; ".join(parts) if parts else None
 
 
 def _note(args: argparse.Namespace) -> int:
@@ -452,12 +495,83 @@ def _show(args: argparse.Namespace) -> int:
             _attach_display(step, notes.get(row.id))
             _attach_context(step, context.get(row.id))
             body["steps"].append(step)
-    print(json.dumps(body, indent=2, ensure_ascii=False))
+    if args.json:
+        print(json.dumps(body, indent=2, ensure_ascii=False))
+    else:
+        print(_show_text(body))
     return 0
 
 
+def _show_text(body: dict) -> str:
+    """A short plain-text view of what ``show --json`` prints."""
+
+    lines = []
+    if body["kind"] == "initiative":
+        lines.append(f"{body['name']}  ({body['id']}, {body['status']})")
+        lines.append(f"Owner: {body['owner']} ({body['owner_type']})")
+        if body.get("done"):
+            lines.append(f"Done when: {body['done']}")
+        if body.get("request"):
+            lines.append(f"Request: {body['request']}")
+    else:
+        lines.append(f"{body['name']}  ({body['id']}, {body['status']})")
+        lines.append(f"Owner: {body['owner']} ({body['owner_type']})")
+    lines.extend(_detail_lines(body, indent=""))
+    steps = body.get("steps")
+    if steps is not None:
+        lines.append("Steps:" if steps else "Steps: none yet")
+        for step in steps:
+            flags = []
+            if step.get("optional"):
+                flags.append("optional")
+            if step.get("unverified"):
+                flags.append("unverified")
+            tail = f" [{', '.join(flags)}]" if flags else ""
+            lines.append(
+                f"  {step.get('order')}. {step['name']}  ({step['id']}) "
+                f"{step['status']}, {step['owner']}{tail}"
+            )
+            lines.extend(_detail_lines(step, indent="     "))
+    return "\n".join(lines)
+
+
+def _detail_lines(body: dict, *, indent: str) -> list[str]:
+    lines = []
+    if body.get("waiting_on"):
+        lines.append(f"{indent}Waiting on: {body['waiting_on']}")
+    if body.get("deliverable"):
+        lines.append(f"{indent}Deliverable: {body['deliverable']}")
+    if body.get("since") and body.get("status") != "done":
+        lines.append(f"{indent}Since: {body['since'][:10]}")
+    if body.get("done_on"):
+        lines.append(f"{indent}Done on: {body['done_on'][:10]}")
+    display = body.get("display")
+    if display:
+        label = display["label"]
+        if display.get("inherited"):
+            label += " (from a later step)"
+        if display.get("urgency"):
+            label += f", {display['urgency']}"
+        lines.append(f"{indent}Date: {label}")
+    if body.get("note"):
+        lines.append(f"{indent}Note: {body['note']}")
+    for extra in body.get("notes") or []:
+        if extra != body.get("note"):
+            lines.append(f"{indent}- {extra}")
+    for entry in body.get("context") or []:
+        if entry.get("missing"):
+            lines.append(f"{indent}Context: {entry['source']} {entry['ref']} (not found)")
+        else:
+            lines.append(
+                f"{indent}Context: {entry['source']} {entry['ref']}, "
+                f"{entry.get('date') or 'no date'}, {entry.get('title') or ''} "
+                f"({entry.get('status') or 'no status'})".rstrip()
+            )
+    return lines
+
+
 def _import(args: argparse.Namespace) -> int:
-    items = load_eventlog(args.path, _zone(args.zone))
+    items = load_eventlog(args.path, _zone(args.zone), bots=_bot_list(args))
     _store(args).insert_many(items)
     if args.json:
         print(json.dumps([item.to_dict() for item in items], indent=2, ensure_ascii=False))
@@ -465,6 +579,29 @@ def _import(args: argparse.Namespace) -> int:
         for item in items:
             print(item.id)
     return 0
+
+
+def _bot_list(args: argparse.Namespace) -> list[str]:
+    names = list(args.bot or [])
+    env = os.environ.get("INITIATIVES_BOTS", "")
+    names.extend(part for part in env.split(","))
+    if args.bots_file:
+        try:
+            text = Path(args.bots_file).read_text(encoding="utf-8")
+        except OSError as exc:
+            raise InitiativesError(f"cannot read bots file {args.bots_file}: {exc}") from exc
+        stripped = text.strip()
+        if stripped.startswith("["):
+            try:
+                loaded = json.loads(stripped)
+            except json.JSONDecodeError as exc:
+                raise InitiativesError(f"{args.bots_file} is not valid JSON") from exc
+            if not isinstance(loaded, list) or not all(isinstance(n, str) for n in loaded):
+                raise InitiativesError(f"{args.bots_file} must be a JSON list of names")
+            names.extend(loaded)
+        else:
+            names.extend(line.split("#", 1)[0] for line in text.splitlines())
+    return [name.strip() for name in names if name.strip()]
 
 
 def _zone(name: str | None):

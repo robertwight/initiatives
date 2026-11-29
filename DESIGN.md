@@ -8,7 +8,7 @@ SPEC V1.4 is the model. The V1.4 review settles the library shape where the spec
 - A free-range record becomes a step by gaining a `parent`. It is not copied.
 - Statuses are `todo`, `doing`, `waiting`, `paused`, `blocked`, `done`. There is no dropped status.
 - Whose move is the first step that is not done and not optional. If there is no such step, the initiative is ready to close.
-- Nothing closes on its own. Closing sets the initiative to `done`, sets `done_on`, and stores the one-line outcome in `note`.
+- Nothing closes on its own. Closing sets the initiative to `done`, sets `done_on`, and stores the one-line outcome in `note`. The CLI refuses to close an initiative without `--confirmed-by <name>` and appends `close confirmed by <name>` to the note. The Python `Store` does not check; a host calling it directly owns the confirmation (the close card).
 - Order is the dependency. The only other dependency is one plain-words `waiting_on`. It clears when the status leaves `waiting`. The library does not clear it by reading the phrase.
 - `deliverable` is optional. Done means that named thing exists. The file is not stored.
 - The current step ages from `since`, whatever its status. Other `doing`, `waiting`, and `blocked` steps age from their own `since`.
@@ -61,7 +61,7 @@ Resuming a paused initiative sets `since` to now on the clocks that run, so the 
 
 A record that is already past `todo` can join an initiative only at or before the first unfinished required step.
 
-An imported row's `owner_type` is `user` until someone changes it. A short `resolved` value such as `Nov 2` becomes `done_on`, using the year of `changed`. That is the framework's done time, not a due date.
+An imported row's `owner_type` is `user` unless its owner is on the host's bot list (`bots=`, `--bot`, `--bots-file`, or `INITIATIVES_BOTS`), which makes it `bot`. A short `resolved` value such as `Nov 2` becomes `done_on`, using the year of `changed`. That is the framework's done time, not a due date.
 
 The file lock is POSIX `flock`, held across the read and the write. The replace is atomic.
 

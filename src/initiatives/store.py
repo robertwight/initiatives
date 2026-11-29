@@ -532,7 +532,13 @@ class Store:
         payload = {**top, "version": _VERSION, "items": rows}
         # Only the lock holder writes, so any temp file still here is an orphan
         # from a killed writer.
-        for orphan in self.path.parent.glob(f".{self.path.name}.*.tmp"):
+        # Match by prefix and suffix, not glob, so a store name with glob
+        # characters ("guide[1].json") still finds its own orphans and
+        # never matches another store's.
+        prefix = f".{self.path.name}."
+        for orphan in self.path.parent.iterdir():
+            if not (orphan.name.startswith(prefix) and orphan.name.endswith(".tmp")):
+                continue
             try:
                 orphan.unlink()
             except OSError:

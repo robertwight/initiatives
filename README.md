@@ -24,7 +24,7 @@ Project tools ask people to maintain charts. With an assistant, you say what you
 2. **Define done.** One sentence on what it delivers. The field is `done`.
 3. **Plan steps.** Steps grow as the work reveals them, about 3 to 5 broad ones, each with an owner (you, a bot, or an outside party). No full plan up front.
 4. **Adjust.** Rename a step, insert one, take one off the initiative, or reopen one. Inserting, removing, changing the done line, and closing wait for the user. Routine status changes are just writes.
-5. **Close.** When the last required step is done, whose-move says `confirm close`. You confirm. Nothing closes on its own. The outcome is the initiative's one-line `note`.
+5. **Close.** When the last required step is done, whose-move says `confirm close`. You confirm. Nothing closes on its own. The outcome is the initiative's one-line `note`. On the command line, closing an initiative (`done` or `status ... done`) is refused unless you pass `--confirmed-by <name>`, the person who said yes; the name is added to the note. Steps need no flag.
 
 An initiative's own status is only `doing` (active), `paused`, or `done` (closed). Steps use the full set: `todo`, `doing`, `waiting`, `paused`, `blocked`, `done`.
 
@@ -105,7 +105,7 @@ Pages, decision cards, copyable change lines, and a morning brief are the host's
 
 ## Data model
 
-See [SPEC.md](SPEC.md). On disk the store is one flat list, version 1, so a free-range record can gain a `parent` later without being copied. `order` is its place among siblings and starts at 1. Ids are never renumbered. `show` prints an initiative with its steps nested; that nesting is a view, not the file.
+See [SPEC.md](SPEC.md). On disk the store is one flat list, version 1, so a free-range record can gain a `parent` later without being copied. `order` is its place among siblings and starts at 1. Ids are never renumbered. `show` prints an initiative with its steps nested, as plain text by default or as the full record with `--json`; that nesting is a view, not the file.
 
 Timestamps are ISO-8601 with a numeric offset. `Z` is stored as `+00:00`. A time with no zone is rejected when stored; the event-log importer assigns the host zone first. "Now" uses the host's local zone, unless the caller passes `zone`.
 
@@ -132,6 +132,12 @@ initiatives step demote sketch-a-cover --by Ada
 `step add` also takes `--after` or `--at N`. Orders are renumbered. Whose-move follows the new order. An optional step can be promoted. Demoting the last open required step is refused; done steps do not count.
 
 `examples/eventlog.json` is a synthetic log. `initiatives import-eventlog` reads it and does not write it back. A `changed` time with no zone, such as `2026-11-26 02:08 PM` (the Key Events format), is read in this computer's local zone. Pass `--zone America/New_York` (or any IANA name) to override it.
+
+Imported owners are `user` unless you name the bots: `--bot North` (repeat it), `--bots-file bots.txt` (one name per line, `#` comments, or a JSON list), or `INITIATIVES_BOTS=North,Other`. Matching ignores case. The Python call is `load_eventlog(path, bots=["North"])`.
+
+```bash
+initiatives import-eventlog examples/eventlog.json --bot North
+```
 
 Set `INITIATIVES_STORE` to pick the store file (the library's `Store()` reads it too). The default is `./initiatives.json`, so a command run from another folder would start a new store; the CLI prints `created a new store at <path>` the first time it makes one.
 
