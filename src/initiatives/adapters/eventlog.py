@@ -19,7 +19,8 @@ comes due. The row is linked as ``{"source": "key-events", "ref": "<id>"}``
 so a display can read the date back from the source. Text longer than a record field (a long ``update`` or ``event``) is clipped
 with an ellipsis; the source row keeps the full text. A row with two owners
 (``Ada / Quinn``) keeps the first as ``owner`` and the rest in ``note``.
-``owner_type`` is ``user`` until a person says otherwise. A row that is not
+``owner_type`` is ``user`` unless the owner is in the ``bots`` list the
+host passes (matched without regard to case), which imports as ``bot``. A row that is not
 done but still has ``resolved`` text (a reopened row) keeps those words as a
 note, ``earlier resolved: Nov 27``. A ``changed`` time with no zone, such as
 ``2026-11-26 02:08 PM``, is read in the host's local zone (or the ``zone``
@@ -31,6 +32,7 @@ from __future__ import annotations
 import json
 import os
 import re
+from collections.abc import Iterable
 from datetime import datetime, timedelta, timezone, tzinfo
 from pathlib import Path
 
@@ -64,8 +66,16 @@ _MONTHS = {
 }
 
 
-def load_eventlog(path: str | Path, zone: tzinfo | None = None) -> list[Item]:
+def load_eventlog(
+    path: str | Path,
+    zone: tzinfo | None = None,
+    *,
+    bots: Iterable[str] | None = None,
+) -> list[Item]:
     """Map every row. The source file is not opened for writing.
+
+    ``bots`` names owners that are bots; their rows import with
+    ``owner_type`` ``bot``. Everyone else stays ``user``.
 
     A ``changed`` time with no zone, such as ``2026-11-26 02:08 PM``, is read
     in ``zone`` when given, otherwise in the host's local zone.
@@ -84,7 +94,7 @@ def load_eventlog(path: str | Path, zone: tzinfo | None = None) -> list[Item]:
     seen: set[str] = set()
     for index, row in enumerate(raw, start=1):
         try:
-            item = map_event(row, zone)
+            item = map_event(row, zone, bots=bots)
         except (AdapterError, ValidationError) as exc:
             raise AdapterError(f"{source} row {index}: {exc}") from exc
         if item.id in seen:
@@ -94,8 +104,13 @@ def load_eventlog(path: str | Path, zone: tzinfo | None = None) -> list[Item]:
     return items
 
 
-def map_event(row: object, zone: tzinfo | None = None) -> Item:
-    """Map one event object to a free-range record."""
+def map_event(
+    row: object,
+    zone: tzinfo | None = None,
+    *,
+    bots: Iterable[str] | None = None,
+) -> Item:
+    """Map one event object to a free-range record. ``bots`` as in ``load_eventlog``."""
 
     if not isinstance(row, dict):
         raise AdapterError("each event must be a JSON object")
@@ -137,7 +152,7 @@ def map_event(row: object, zone: tzinfo | None = None) -> Item:
         kind="record",
         name=_clip(_text(row["event"], "event"), 160),
         owner=owner,
-        owner_type="user",
+        owner_type="bot" if owner.casefold() in _bot_names(bots) else "user",
         status=status,
         note=note,
         by=_text(row["by"], "by"),
@@ -149,6 +164,14 @@ def map_event(row: object, zone: tzinfo | None = None) -> Item:
         since=since,
         links=(Link(source="key-events", ref=_text(row["id"], "id")),),
     )
+
+
+def _bot_names(bots: Iterable[str] | None) -> set[str]:
+    if bots is None:
+        return set()
+    if isinstance(bots, str):
+        raise ValidationError("bots must be a list of names, not one string")
+    return {name.strip().casefold() for name in bots if name and name.strip()}
 
 
 def _read_only(source: Path) -> str:

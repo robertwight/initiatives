@@ -123,7 +123,7 @@ class ContextOnlyTests(unittest.TestCase):
     def test_show_prints_date_and_title_and_no_color(self):
         with TemporaryDirectory() as tmp:
             store = self._store(tmp)
-            code, out, err = run("--store", str(store.path), "show", "g", "--context", str(EX / "eventlog.json"))
+            code, out, err = run("--store", str(store.path), "--json", "show", "g", "--context", str(EX / "eventlog.json"))
             self.assertEqual(code, 0, err)
             shown = json.loads(out)
             scan = [s for s in shown["steps"] if s["id"] == "scan"][0]
@@ -174,7 +174,7 @@ class ContextOnlyTests(unittest.TestCase):
             store = self._store(tmp)
             store.link("sign", "calendar", "sign-docs", by="a")
             before = (store.path.read_bytes(), store.path.stat().st_mtime_ns)
-            code, out, err = run("--store", str(store.path), "--dates", str(EX / "calendar.json"), "show", "g")
+            code, out, err = run("--store", str(store.path), "--dates", str(EX / "calendar.json"), "--json", "show", "g")
             self.assertEqual(code, 0, err)
             self.assertEqual(json.loads(out)["steps"][0]["display"]["label"], "due Dec 9")
             self.assertEqual(before, (store.path.read_bytes(), store.path.stat().st_mtime_ns))
