@@ -285,6 +285,8 @@ class Store:
             item = _must(items, item_id)
             if status != "waiting" and waiting_on is not None:
                 raise ValidationError("waiting_on is only set when status is waiting")
+            if item.kind == "initiative" and status == "done" and item.status != "done":
+                _assert_can_close(items, item)
             new_waiting = waiting_on if status == "waiting" else None
             unchanged = status == item.status and new_waiting == item.waiting_on
             updated = replace(
@@ -566,6 +568,24 @@ class Store:
         finally:
             if temporary.exists():
                 temporary.unlink()
+
+
+def _assert_can_close(items: list[Item], initiative: Item) -> None:
+    """Refuse to close an initiative while a required step is still open.
+
+    Optional steps do not block the close. An initiative with no required
+    step is not ready either: whose-move still says ``no steps yet``.
+    """
+
+    required = [
+        step
+        for step in items
+        if step.kind == "record" and step.parent == initiative.id and not step.optional
+    ]
+    if not required or any(step.status != "done" for step in required):
+        raise ValidationError(
+            f"{initiative.name!r} cannot be done until every required step is done"
+        )
 
 
 def _check_demote(items: list[Item], item: Item) -> None:

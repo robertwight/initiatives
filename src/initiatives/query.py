@@ -11,12 +11,16 @@ from __future__ import annotations
 
 from collections import defaultdict
 from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from initiatives.errors import ValidationError
 from initiatives.hooks import OwnerHook
 from initiatives.model import DEFAULT_STALE_DAYS, Item, Move
 from initiatives.rules import current_step
 from initiatives.timeutil import as_timestamp, parse
+
+# Age is a calendar-day count in this zone, not floored elapsed seconds.
+_AGE_ZONE = ZoneInfo("America/New_York")
 
 
 def whose_moves(
@@ -115,12 +119,17 @@ def apply_visibility(
 
 
 def age_days(since: str, now: datetime) -> int:
-    """Whole days from ``since`` to ``now``. A future clock reads as zero."""
+    """Calendar days from ``since`` to ``now`` in America/New_York.
 
-    elapsed = (now - parse(since)).total_seconds()
-    if elapsed < 0:
-        return 0
-    return int(elapsed // 86400)
+    Flooring elapsed seconds under-counts when the start clock is later in
+    the day than ``now`` (Nov 9 18:00 to Nov 30 12:00 is 21 calendar days,
+    not 20). A future clock reads as zero.
+    """
+
+    start = parse(since).astimezone(_AGE_ZONE).date()
+    end = now.astimezone(_AGE_ZONE).date()
+    days = (end - start).days
+    return 0 if days < 0 else days
 
 
 def color_of(item: Item, *, staleness: str | None = None, initiative: Item | None = None) -> str:
