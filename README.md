@@ -38,6 +38,12 @@ source .venv/bin/activate
 pip install .
 ```
 
+From a checkout, without installing, `bin/initiatives` sets `PYTHONPATH` to `src` so the package imports:
+
+```bash
+bin/initiatives --help
+```
+
 ## Quickstart
 
 ```bash
@@ -166,6 +172,15 @@ python -m unittest discover -s tests -v
 ```
 
 `DESIGN.md` says which choices the spec and the V1.4 review settled.
+
+## Known issues
+
+From the pilot:
+
+- **Importer owner type.** With no bot list, every imported owner is `user`, including bots. Name the bots with `--bot`, `--bots-file`, or `INITIATIVES_BOTS` so those rows import as `bot`.
+- **Close confirmation.** The command line refuses to close an initiative without `--confirmed-by`. The Python `Store` has no owner-OK gate: `mark_done` on an initiative closes it once every required step is done. A host calling the Store owns the close card.
+- **Temp cleanup and bracket filenames.** Orphan cleanup used to match temp files with glob, so a store named `guide[1].json` could miss its own orphans and touch another store's. That nit is fixed: cleanup matches by literal prefix and suffix.
+- **Write-side caveat.** In the pilot, `update`, `waiting`, and `done` were not exercised against a real moving initiative. Read paths (`show`, `move`, import) were. Treat a write on a live plan as less proven than a read.
 
 ## Contributing
 

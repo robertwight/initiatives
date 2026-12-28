@@ -13,6 +13,8 @@ pip install .
 python -m unittest discover -s tests -v
 ```
 
+Without installing, `bin/initiatives` sets `PYTHONPATH` to `src`. Tests can also run as `PYTHONPATH=src python3 -m unittest discover -s tests -v`.
+
 ## What belongs in core
 
 - The one record, the six statuses, order, one owner, one `waiting_on` phrase.

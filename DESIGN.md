@@ -8,10 +8,10 @@ SPEC V1.4 is the model. The V1.4 review settles the library shape where the spec
 - A free-range record becomes a step by gaining a `parent`. It is not copied.
 - Statuses are `todo`, `doing`, `waiting`, `paused`, `blocked`, `done`. There is no dropped status.
 - Whose move is the first step that is not done and not optional. If there is no such step, the initiative is ready to close.
-- Nothing closes on its own. Closing sets the initiative to `done`, sets `done_on`, and stores the one-line outcome in `note`. The CLI refuses to close an initiative without `--confirmed-by <name>` and appends `close confirmed by <name>` to the note. The Python `Store` does not check; a host calling it directly owns the confirmation (the close card).
+- Nothing closes on its own. Closing sets the initiative to `done`, sets `done_on`, and stores the one-line outcome in `note`. The Store refuses to close an initiative until every required step is done. The CLI also refuses to close an initiative without `--confirmed-by <name>` and appends `close confirmed by <name>` to the note. The Python `Store` does not check that confirmation; a host calling it directly owns the close card.
 - Order is the dependency. The only other dependency is one plain-words `waiting_on`. It clears when the status leaves `waiting`. The library does not clear it by reading the phrase.
 - `deliverable` is optional. Done means that named thing exists. The file is not stored.
-- The current step ages from `since`, whatever its status. Other `doing`, `waiting`, and `blocked` steps age from their own `since`.
+- The current step ages from `since`, whatever its status. Other `doing`, `waiting`, and `blocked` steps age from their own `since`. Age is the calendar-day count in America/New_York, not floored elapsed seconds.
 - Optional steps, later `todo` steps, and `done` steps do not go stale. A paused step does not age. A paused initiative stops every clock under it.
 - `stale_days` is `[yellow, red]`. Defaults are 14 and 30, stored on the initiative.
 - Color precedence is done, paused, blocked, yellow or red, then the owner: `blue` user, `gray` bot, `dark` external.
